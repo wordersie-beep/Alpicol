@@ -1,0 +1,8 @@
+{
+  "name": "Alpicool / Liberty Leisure Fridge",
+  "content_in_root": true,
+  "zip_release": true,
+  "filename": "alpicool_fridge.zip",
+  "hide_default_branch": true,
+  "homeassistant": "2024.8.0"
+}
