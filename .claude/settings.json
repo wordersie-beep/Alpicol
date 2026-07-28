@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Gmail",
+      "mcp__Gmail__create_draft",
+      "mcp__Gmail__update_draft",
+      "mcp__Gmail__search_threads",
+      "mcp__Gmail__get_thread",
+      "mcp__Gmail__get_message",
+      "mcp__Gmail__list_drafts",
+      "mcp__Gmail__list_labels",
+      "mcp__932b53d1-2d2c-4fc4-a158-1e6c014f20f2",
+      "mcp__932b53d1-2d2c-4fc4-a158-1e6c014f20f2__create_draft",
+      "mcp__932b53d1-2d2c-4fc4-a158-1e6c014f20f2__update_draft",
+      "mcp__TomTom_Maps",
+      "mcp__TomTom_Maps__tomtom-fuzzy-search",
+      "mcp__TomTom_Maps__tomtom-nearby",
+      "mcp__TomTom_Maps__tomtom-poi-search",
+      "mcp__TomTom_Maps__tomtom-geocode",
+      "mcp__TomTom_Maps__tomtom-routing",
+      "mcp__0e071dce-826a-4c3c-96fc-192a4b2b548c",
+      "mcp__0e071dce-826a-4c3c-96fc-192a4b2b548c__tomtom-fuzzy-search",
+      "mcp__0e071dce-826a-4c3c-96fc-192a4b2b548c__tomtom-nearby",
+      "mcp__0e071dce-826a-4c3c-96fc-192a4b2b548c__tomtom-poi-search",
+      "WebSearch",
+      "WebFetch",
+      "Read",
+      "Glob",
+      "Grep"
+    ]
+  }
+}
