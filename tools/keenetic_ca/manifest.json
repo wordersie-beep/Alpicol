@@ -1,0 +1,12 @@
+{
+  "domain": "keenetic_ca",
+  "name": "Агрегация 4G (Keenetic)",
+  "version": "1.0.0",
+  "config_flow": true,
+  "after_dependencies": ["keenetic_router_pro"],
+  "documentation": "https://github.com/cataseven/Keenetic-Router-Pro",
+  "iot_class": "local_polling",
+  "integration_type": "service",
+  "codeowners": [],
+  "requirements": []
+}

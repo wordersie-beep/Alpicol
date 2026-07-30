@@ -1,0 +1,8 @@
+{
+  "title": "Агрегация 4G (Keenetic)",
+  "config": {
+    "abort": {
+      "already_configured": "Агрегация 4G уже настроена"
+    }
+  }
+}
