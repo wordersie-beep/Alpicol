@@ -96,7 +96,7 @@ export const jbdDriver: ProtocolDriver = {
     return oui !== undefined && JBD_OUIS.includes(oui);
   },
   pollCommands: () => [jbdCommand(0x03), jbdCommand(0x04)],
-  feed: makeJbdAssembler(),
+  createAssembler: makeJbdAssembler,
   parseFrames(frames) {
     const f03 = frames.get(0x03);
     if (!f03) throw new Error('JBD: missing 0x03 frame');

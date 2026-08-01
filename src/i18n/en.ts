@@ -65,6 +65,8 @@ export const en = {
   helm: {
     title: 'House system',
     live: (n: number) => `Live · ${n} ${n === 1 ? 'device' : 'devices'}`,
+    /** Shown instead of the live badge when there is no Bluetooth behind the app. */
+    demoBadge: 'Sample data',
     ahLeft: (ah: string) => `${ah} Ah left`,
     runtimeDays: (n: number) => `est. ${n} ${n === 1 ? 'day' : 'days'} left`,
     runtimeHours: (n: number) => `est. ${n} h left`,
@@ -308,6 +310,10 @@ export const en = {
     themeSystem: 'Match device',
     themeLight: 'Light',
     themeDark: 'Dark',
+
+    demoTitle: 'You are seeing sample data',
+    demoBody:
+      'This build has no Bluetooth access, so every reading is simulated — nothing here comes from a real battery. Install the iOS or Android app to connect to your own devices.',
 
     aboutTitle: 'About',
     version: (v: string) => `Version ${v}`,

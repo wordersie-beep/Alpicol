@@ -180,7 +180,7 @@ export const jkDriver: ProtocolDriver = {
     return (n.startsWith('JK-') || n.startsWith('JK_')) && (adv.serviceUuids?.some((u) => u.includes('ffe0')) ?? true);
   },
   pollCommands: () => [jkCommand(0x97), jkCommand(0x96)],
-  feed: makeJkAssembler(),
+  createAssembler: makeJkAssembler,
   parseFrames(frames) {
     const cell = frames.get(JK_TYPE_CELL);
     if (!cell) throw new Error('JK: missing cell-info (0x02) frame');

@@ -197,7 +197,7 @@ export const renogyDriver: ProtocolDriver = {
     return NAME_PREFIXES.some((p) => adv.localName?.startsWith(p)) ?? false;
   },
   pollCommands: () => [modbusRead(0x0100, 34)],
-  feed: makeModbusAssembler(),
+  createAssembler: makeModbusAssembler,
   parseFrames(frames) {
     const f = frames.get(0x03);
     if (!f) throw new Error('renogy: missing charging-info frame');

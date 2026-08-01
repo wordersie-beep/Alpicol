@@ -23,6 +23,7 @@ import {
   type IconName,
   type Tone,
 } from '../components/ui/primitives';
+import { useBleMode } from '../ble/useBleMode';
 import { useFormat } from '../i18n/format';
 import { FLEET } from '../state/fleet';
 import { useHealthBadge } from '../state/health';
@@ -42,6 +43,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
   const badge = useHealthBadge();
   const f = useFormat();
   const m = f.m;
+  const demo = useBleMode() === 'demo';
 
   const charging = t.packA > 0.2;
   const packW = t.packA * t.packV;
@@ -88,9 +90,19 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
               {m.helm.title}
             </h1>
             <div className="ml-auto flex shrink-0 items-center gap-2">
+              {/*
+               * Without Bluetooth every number on this screen is simulated.
+               * Saying "Live · 3 devices" there would be a lie told in the most
+               * prominent place in the app.
+               */}
               <span className="flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-micro font-semibold text-heroInk">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-charge motion-safe:animate-breathe" />
-                {m.helm.live(connected)}
+                <span
+                  className={cx(
+                    'h-1.5 w-1.5 shrink-0 rounded-full',
+                    demo ? 'bg-solar' : 'bg-charge motion-safe:animate-breathe',
+                  )}
+                />
+                {demo ? m.helm.demoBadge : m.helm.live(connected)}
               </span>
               <SettingsButton go={go} onHero />
             </div>

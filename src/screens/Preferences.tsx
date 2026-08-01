@@ -10,16 +10,18 @@
  * device", and the layout has to hold that without clipping.
  */
 import type { Route } from '../app/router';
+import { useBleMode } from '../ble/useBleMode';
 import { Icon, IconButton, Panel, cx } from '../components/ui/primitives';
 import { LOCALES, resolveLocale, useI18n, type LocalePref } from '../i18n';
 import { messagesFor } from '../i18n';
 import { useTheme, type ThemePref } from '../state/theme';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 export default function Preferences({ go }: { go: (r: Route) => void }) {
   const { m, pref: localePref, setPref: setLocale } = useI18n();
   const { pref: themePref, set: setTheme } = useTheme();
+  const demo = useBleMode() === 'demo';
 
   const localeOptions: { value: LocalePref; label: string; hint?: string }[] = [
     {
@@ -48,7 +50,19 @@ export default function Preferences({ go }: { go: (r: Route) => void }) {
         </div>
       </header>
 
-      <Panel className="mt-4 p-4" index={1}>
+      {demo && (
+        <Panel className="mt-4 flex items-start gap-3 p-4" index={1}>
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-solar/15 text-solar">
+            <Icon name="warning" size={15} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-meta font-semibold">{m.prefs.demoTitle}</p>
+            <p className="mt-1 text-micro leading-relaxed text-muted">{m.prefs.demoBody}</p>
+          </div>
+        </Panel>
+      )}
+
+      <Panel className="mt-3 p-4" index={2}>
         <p className="text-body font-semibold">{m.prefs.languageTitle}</p>
         <p className="mt-0.5 text-micro text-muted">{m.prefs.languageHint}</p>
         <RadioGroup
@@ -59,7 +73,7 @@ export default function Preferences({ go }: { go: (r: Route) => void }) {
         />
       </Panel>
 
-      <Panel className="mt-3 p-4" index={2}>
+      <Panel className="mt-3 p-4" index={3}>
         <p className="text-body font-semibold">{m.prefs.themeTitle}</p>
         <p className="mt-0.5 text-micro text-muted">{m.prefs.themeHint}</p>
         <RadioGroup
@@ -70,7 +84,7 @@ export default function Preferences({ go }: { go: (r: Route) => void }) {
         />
       </Panel>
 
-      <Panel className="mt-3 p-4" index={3}>
+      <Panel className="mt-3 p-4" index={4}>
         <p className="text-body font-semibold">{m.prefs.aboutTitle}</p>
 
         <div className="mt-3 space-y-3">

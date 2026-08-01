@@ -112,7 +112,7 @@ export const tdtDriver: ProtocolDriver = {
     return adv.localName?.startsWith('HS02') ?? false;
   },
   pollCommands: () => [tdtCommand(0x8c), tdtCommand(0x8d)],
-  feed: makeTdtAssembler(),
+  createAssembler: makeTdtAssembler,
   parseFrames(frames) {
     const f8c = frames.get(0x8c);
     if (!f8c) throw new Error('TDT: missing 0x8C frame');

@@ -31,7 +31,14 @@ export interface ProtocolDriver {
   detect(adv: BleAdvertisement): boolean;
   gatt?: GattProfile;
   pollCommands?(): Uint8Array[];
-  /** feed raw notify chunks; returns a full valid frame when assembled, else null */
-  feed?(chunk: Uint8Array): Uint8Array | null;
+  /**
+   * Build a frame assembler for ONE connection.
+   *
+   * A factory rather than a shared `feed` method: assemblers carry a partial
+   * buffer, so a single instance on the driver meant two devices speaking the
+   * same protocol would corrupt each other's frames — which is exactly the
+   * situation a van with two JBD packs produces.
+   */
+  createAssembler?(): (chunk: Uint8Array) => Uint8Array | null;
   parseFrames?(frames: Map<number, Uint8Array>): BatterySample;
 }

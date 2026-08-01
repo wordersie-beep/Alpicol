@@ -1,9 +1,17 @@
 # VoltHelm — Project State
 
-**Version:** 1.1.0 · **Date:** 2026-08-01
-Phases 0–4 complete + full audit/rebuild of the app layer (1.0.0) + full RU/EN
-localisation (1.1.0). TDT write, JK write and JBD password change remain blocked
-pending hardware verification.
+**Version:** 1.2.0 · **Date:** 2026-08-01
+Phases 0–4 complete + audit/rebuild of the app layer (1.0.0) + full RU/EN
+localisation (1.1.0) + durable backups, native BLE prerequisites and the GATT
+transport layer (1.2.0).
+
+**Where the honest line is:** the transport layer is written and unit-tested,
+but the UI still runs on the simulation — the device registry is static and the
+scanner does not start a real scan. Screens say so: without Bluetooth the hero
+badge reads "Sample data" rather than "Live · 3 devices". Wiring live devices
+into the screens is the next step and needs hardware to verify.
+
+TDT write, JK write and JBD password change remain blocked pending hardware.
 
 ## Stack
 Capacitor 6 · React 18 · TypeScript (strict) · Tailwind 3.4 · Vite 5 · Vitest + jsdom +
@@ -13,6 +21,13 @@ MacBook: `npx cap open ios`). Web/PWA deploy target: Netlify (`netlify.toml` rea
 CSP + cache headers configured).
 
 ## Layout
+- `core/ble/` — `uuid.ts` (short → 128-bit normalisation), `gatt-transport.ts`
+  (`Transport` over GATT: queued exchanges, per-exchange deadline, per-connection
+  frame assembler, protocol unlock). Written against a four-method
+  `GattPeripheral`, so it is testable without a radio.
+- `src/ble/` — the half that touches the plugin: `peripheral.ts`,
+  `availability.ts` (live vs demo), `scan.ts` (scan result → `detectProtocol`),
+  `useBleMode.ts`.
 - `core/` — pure TS, zero UI deps. Unchanged in 1.0 apart from the `detect.ts` fix.
   `model.ts`, `detect.ts`, `protocols/{types,tdt,jbd,jk,victron-adv,renogy}.ts`,
   `crypto/aes.ts`, `settings.ts` (29-setting model incl. `charging` + snapshots +
@@ -37,7 +52,7 @@ CSP + cache headers configured).
   CellBars, BusRail).
 - `src/screens/` — Helm, Devices, Device, DeviceSettings, Health, Scanner,
   Preferences (language + appearance + about).
-- `core/__tests__/` 113 tests · `src/__tests__/` 71 tests — **184 total**.
+- `core/__tests__/` 164 tests · `src/__tests__/` 65 tests — **229 total**.
 - `tools/` — `shots.mjs` (every screen and state, both languages, both themes,
   reduced-motion assertion), `verify.mjs` (175 functional checks across both
   languages), `render-icons.mjs`.
@@ -85,6 +100,17 @@ CSP + cache headers configured).
   320/390/768/1280 px in both languages.
 - Number formatting is locale-aware (comma in Russian) but *precision* is not —
   how many decimals a volt deserves is a domain decision, identical everywhere.
+- **Backups are durable and their failure is never fatal.** A storage problem
+  must not block a write to the battery; the store degrades to memory and
+  reports `durable: false` so the UI stops promising a rollback it cannot do.
+- **One BLE exchange at a time.** Most BMS firmwares answer the *last* command
+  they received, so overlapping requests return each other's data.
+- **Frame assemblers are per connection, never per driver.** A shared one meant
+  two packs of the same protocol in one van corrupted each other's frames.
+- **The app never presents simulated data as real.** Without Bluetooth the badge
+  says so, and `detectBle()` is not called at launch because it raises the iOS
+  permission prompt — asking before the user wants to find anything is a common
+  App Review rejection.
 
 ## Protocol status
 | Protocol | Detect | Read | Write | Tests |
@@ -97,12 +123,13 @@ CSP + cache headers configured).
 | *registry* | `detectProtocol` reaches all five | — | — | 7 ✅ |
 
 ## Verified this release
-`npm run verify` — typecheck clean, 184/184 tests, production build.
-`npm run e2e` — 175/175 functional checks against the real build in Chromium,
+`npm run verify` — typecheck clean, 229/229 tests, production build.
+`npm run e2e` — 182/182 functional checks against the real build in Chromium,
 covering both languages: navigation, drill-in, read-only and offline devices,
 write + confirm + rollback, single fix, apply-profile wizard, keyboard focus
 trapping, language auto-detection, runtime language switching, theme persistence,
-and clipped-text/overflow checks at four viewport widths.
+a full write → app restart → rollback cycle, and clipped-text/overflow checks at
+four viewport widths.
 `npm run shots` — 59 screenshots (both languages × both themes × every screen and
 interactive state), no console errors, reduced-motion assertion passes.
 Entry chunk 86 kB (31 kB gz — both message catalogues), React vendor chunk 141 kB
@@ -111,9 +138,11 @@ Entry chunk 86 kB (31 kB gz — both message catalogues), React vendor chunk 141
 ## Open tasks (next: Phase 5 — automations + kiosk)
 0. JK write support: verify 0x99 register writes read-back on real JK hardware, then
    flip `capabilities.write`.
-1. Wire real BLE (`@capacitor-community/bluetooth-le`): scanner → `detect.ts`,
-   Transport over notify/write chars (incl. TDT `unlock`, Renogy ffd1/fff1). Only
-   `src/state/fleet.ts` changes — screens are already transport-agnostic.
+1. **Wire the BLE layer into the UI.** The transport, scanner and permissions all
+   exist; what is missing is a dynamic device registry (`src/state/fleet.ts` is
+   still a constant), a real scan on the Scanner screen, connection lifecycle
+   (retry, reconnect, connection state per device) and the empty state for
+   "no devices paired yet". Needs hardware to verify.
 2. **WattCycle bench** — verify TDT read constants via nRF Connect, capture vendor-app
    writes (PacketLogger) → fill TDT write registers → flip `capabilities.write`. Also
    verify JBD password registers → enable password change (banner already in UI).
