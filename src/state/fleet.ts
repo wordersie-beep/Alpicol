@@ -72,7 +72,7 @@ export interface FleetDevice {
  * verified for writes. Both facts are now stated in one place instead of
  * contradicting each other across screens.
  */
-export const FLEET: FleetDevice[] = [
+const DEMO_FLEET: FleetDevice[] = [
   {
     id: 'wattcycle-314',
     name: 'WattCycle 314Ah',
@@ -137,11 +137,72 @@ export const FLEET: FleetDevice[] = [
   },
 ];
 
-export const deviceById = (id: string): FleetDevice | undefined => FLEET.find((d) => d.id === id);
+/* ------------------------------- the registry ----------------------------- */
+
+/**
+ * The live registry.
+ *
+ * Was a module constant until 1.3, which meant the app could only ever show the
+ * four reference devices. It is observable state now, so pairing a real device
+ * adds to it and every screen follows — but the *shape* is unchanged, so the
+ * demo fleet and a real fleet are the same thing to every consumer.
+ */
+let fleet: FleetDevice[] = DEMO_FLEET;
+const listeners = new Set<() => void>();
+
+const emit = () => {
+  for (const l of listeners) l();
+};
+
+export const getFleet = (): FleetDevice[] => fleet;
+
+export const deviceById = (id: string): FleetDevice | undefined => fleet.find((d) => d.id === id);
 
 /** Devices whose settings VoltHelm can read — the ones the health check covers. */
 export const auditableDevices = (): FleetDevice[] =>
-  FLEET.filter((d) => d.settings !== undefined && d.profile !== undefined);
+  fleet.filter((d) => d.settings !== undefined && d.profile !== undefined);
+
+/** Replace the whole fleet — used when switching between demo and live. */
+export function setFleet(devices: FleetDevice[]): void {
+  fleet = devices;
+  emit();
+}
+
+export function addToFleet(device: FleetDevice): void {
+  fleet = [...fleet.filter((d) => d.id !== device.id), device];
+  emit();
+}
+
+export function removeFromFleet(id: string): void {
+  fleet = fleet.filter((d) => d.id !== id);
+  emit();
+}
+
+/** Patch the mutable parts of a device — signal, connection state. */
+export function updateFleetDevice(id: string, patch: Partial<FleetDevice>): void {
+  let changed = false;
+  fleet = fleet.map((d) => {
+    if (d.id !== id) return d;
+    changed = true;
+    return { ...d, ...patch };
+  });
+  if (changed) emit();
+}
+
+export function subscribeFleet(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Test seam — restores the reference fleet. */
+export function __resetFleet(): void {
+  fleet = DEMO_FLEET;
+  emit();
+}
+
+export { DEMO_FLEET };
 
 /**
  * Backups are shared across the whole app: a snapshot taken by an automatic

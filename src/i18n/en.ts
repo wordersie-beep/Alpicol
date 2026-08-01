@@ -80,6 +80,12 @@ export const en = {
     healthDiffer: (n: number) =>
       `${n} ${n === 1 ? 'setting differs' : 'settings differ'} from the recommended profile`,
 
+    emptyTitle: 'No devices yet',
+    emptyBody:
+      'VoltHelm shows your battery, solar and alternator charging once you add them. Nothing is uploaded — everything stays on this device.',
+    emptyCta: 'Find my devices',
+    healthNoDevices: 'Nothing to check until a device is added',
+
     statsLabel: 'System now',
     solarChip: 'Solar · MPPT bulk',
     batteryCharging: 'Battery · charging',
@@ -124,6 +130,10 @@ export const en = {
       2: 'Settings',
       3: 'Read-only',
     } as Record<1 | 2 | 3, string>,
+    emptyTitle: 'No devices paired',
+    emptyBody:
+      'Add your BMS, shunt or charge controller and VoltHelm will read it, watch it, and check its settings against a recommended profile.',
+    emptyCta: 'Find my devices',
     missingTitle: 'Missing a device?',
     missingBody:
       'VoltHelm finds Bluetooth energy devices near you and identifies the protocol automatically. Nothing is uploaded — all data stays on this device.',

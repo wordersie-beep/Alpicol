@@ -16,7 +16,7 @@ import { LOCALES, resolveLocale, useI18n, type LocalePref } from '../i18n';
 import { messagesFor } from '../i18n';
 import { useTheme, type ThemePref } from '../state/theme';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 export default function Preferences({ go }: { go: (r: Route) => void }) {
   const { m, pref: localePref, setPref: setLocale } = useI18n();

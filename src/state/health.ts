@@ -46,7 +46,7 @@ export function useDeviceHealth(device: FleetDevice): DeviceHealth {
   return useMemo(() => healthOf(device), [device, revision]);
 }
 
-export function useHealthBadge(): AuditBadge & { loaded: boolean } {
+export function useHealthBadge(): AuditBadge & { loaded: boolean; empty: boolean } {
   const health = useFleetHealth();
   return useMemo(() => {
     const total = health.reduce(
@@ -58,7 +58,13 @@ export function useHealthBadge(): AuditBadge & { loaded: boolean } {
       }),
       { danger: 0, warn: 0, info: 0, total: 0 },
     );
-    return { ...total, loaded: health.every((h) => h.loaded) };
+    // "Everything matches" and "there is nothing to match" are different
+    // answers, and the second one must not be dressed up as the first.
+    return {
+      ...total,
+      loaded: health.every((h) => h.loaded),
+      empty: health.length === 0,
+    };
   }, [health]);
 }
 

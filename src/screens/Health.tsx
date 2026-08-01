@@ -131,7 +131,7 @@ export default function Health({ go }: { go: (r: Route) => void }) {
           <SettingsButton go={go} />
         </div>
         <p className="mt-1.5 text-micro leading-snug text-muted">{m.health.subtitle}</p>
-        {loaded && (
+        {loaded && fleet.length > 0 && (
           <div className="mt-2.5">
             <Pill tone={total === 0 ? 'charge' : danger ? 'alert' : 'warn'}>
               {total === 0 ? m.health.allGood : m.health.toFix(total)}
@@ -140,7 +140,19 @@ export default function Health({ go }: { go: (r: Route) => void }) {
         )}
       </header>
 
-      {!loaded ? (
+      {fleet.length === 0 ? (
+        <Panel className="mt-4 p-2" index={1}>
+          <EmptyState
+            title={m.health.emptyTitle}
+            body={m.health.emptyBody}
+            action={
+              <Button size="lg" onClick={() => go({ name: 'scan' })}>
+                {m.health.emptyCta}
+              </Button>
+            }
+          />
+        </Panel>
+      ) : !loaded ? (
         <div className="mt-4 space-y-3" aria-busy>
           <Skeleton className="h-32 rounded-panel" />
           <Skeleton className="h-56 rounded-panel" />
@@ -163,9 +175,13 @@ export default function Health({ go }: { go: (r: Route) => void }) {
         ))
       )}
 
-      <p className="mt-3 px-1 text-legend normal-case leading-relaxed text-muted">
-        {m.health.footer}
-      </p>
+      {/* The safety-pipeline note explains what a fix does; with nothing to
+          fix it is just noise on an otherwise calm screen. */}
+      {fleet.length > 0 && (
+        <p className="mt-3 px-1 text-legend normal-case leading-relaxed text-muted">
+          {m.health.footer}
+        </p>
+      )}
 
       {/* -------------------------------------------------------- apply wizard */}
       <Sheet

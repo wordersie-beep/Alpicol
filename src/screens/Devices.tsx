@@ -6,8 +6,10 @@
  * now addressable, and what VoltHelm can actually do with each one (read /
  * settings / full control) is stated up front instead of implied.
  */
-import type { Route } from '../app/router';
+import type { Route } from "../app/router";
 import {
+  Button,
+  EmptyState,
   GlyphTile,
   Icon,
   Panel,
@@ -17,28 +19,30 @@ import {
   cx,
   type IconName,
   type Tone,
-} from '../components/ui/primitives';
-import { useMessages } from '../i18n';
-import { FLEET, type DeviceKind, type FleetDevice } from '../state/fleet';
-import { useFleetHealth } from '../state/health';
-import { SettingsButton } from './parts/SettingsButton';
+} from "../components/ui/primitives";
+import { useMessages } from "../i18n";
+import { type DeviceKind, type FleetDevice } from "../state/fleet";
+import { useFleet } from "../state/useFleet";
+import { useFleetHealth } from "../state/health";
+import { SettingsButton } from "./parts/SettingsButton";
 
 const KIND_ICON: Record<DeviceKind, IconName> = {
-  battery: 'battery',
-  solar: 'solar',
-  shunt: 'shunt',
-  dcdc: 'dcdc',
+  battery: "battery",
+  solar: "solar",
+  shunt: "shunt",
+  dcdc: "dcdc",
 };
 
 const KIND_TONE: Record<DeviceKind, Tone> = {
-  battery: 'charge',
-  solar: 'solar',
-  shunt: 'accent',
-  dcdc: 'neutral',
+  battery: "charge",
+  solar: "solar",
+  shunt: "accent",
+  dcdc: "neutral",
 };
 
 export default function Devices({ go }: { go: (r: Route) => void }) {
   const m = useMessages();
+  const fleet = useFleet();
   const health = useFleetHealth();
   const findingsFor = (d: FleetDevice) =>
     health.find((h) => h.device.id === d.id)?.badge.total ?? 0;
@@ -53,21 +57,41 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
         <SettingsButton go={go} />
       </header>
 
+      {fleet.length === 0 && (
+        <Panel className="mt-4 p-2" index={1}>
+          <EmptyState
+            title={m.devices.emptyTitle}
+            body={m.devices.emptyBody}
+            action={
+              <Button size="lg" onClick={() => go({ name: "scan" })}>
+                {m.devices.emptyCta}
+              </Button>
+            }
+          />
+        </Panel>
+      )}
+
       <ul className="mt-4 space-y-2.5">
-        {FLEET.map((d, i) => {
+        {fleet.map((d, i) => {
           const findings = findingsFor(d);
           return (
-            <li key={d.id} style={{ ['--i' as string]: i + 1 }}>
+            <li key={d.id} style={{ ["--i" as string]: i + 1 }}>
               <button
                 type="button"
-                onClick={() => go({ name: 'device', id: d.id })}
+                onClick={() => go({ name: "device", id: d.id })}
                 className="panel flex w-full items-center gap-3 p-3.5 text-left transition duration-fast hover:shadow-lift active:scale-[.99]"
               >
-                <GlyphTile name={KIND_ICON[d.kind]} tone={KIND_TONE[d.kind]} size={40} />
+                <GlyphTile
+                  name={KIND_ICON[d.kind]}
+                  tone={KIND_TONE[d.kind]}
+                  size={40}
+                />
 
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className="min-w-0 text-body font-semibold leading-snug">{d.name}</span>
+                    <span className="min-w-0 text-body font-semibold leading-snug">
+                      {d.name}
+                    </span>
                     {findings > 0 && (
                       <span className="shrink-0 rounded-full bg-warn/10 px-1.5 font-mono text-legend font-bold text-warn">
                         {findings}
@@ -78,7 +102,9 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
                     {m.devices.models[d.id]}
                   </span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-legend text-faint">{d.protocolLabel}</span>
+                    <span className="font-mono text-legend text-faint">
+                      {d.protocolLabel}
+                    </span>
                     <TierChip tier={d.tier} />
                   </span>
                 </span>
@@ -97,25 +123,31 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
         })}
       </ul>
 
-      <Panel className="mt-3 p-4" index={FLEET.length + 1}>
-        <div className="flex items-start gap-3">
-          <span className={cx('mt-0.5 shrink-0 text-muted')}>
-            <Icon name="scan" size={17} />
-          </span>
-          <div className="min-w-0">
-            <p className="text-body font-semibold">{m.devices.missingTitle}</p>
-            <p className="mt-1 text-micro leading-relaxed text-muted">{m.devices.missingBody}</p>
-            <button
-              type="button"
-              onClick={() => go({ name: 'scan' })}
-              className="mt-2.5 inline-flex items-center gap-1 text-micro font-semibold text-accent"
-            >
-              {m.devices.missingCta}
-              <Icon name="chevron" size={13} />
-            </button>
+      {fleet.length > 0 && (
+        <Panel className="mt-3 p-4" index={fleet.length + 1}>
+          <div className="flex items-start gap-3">
+            <span className={cx("mt-0.5 shrink-0 text-muted")}>
+              <Icon name="scan" size={17} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-body font-semibold">
+                {m.devices.missingTitle}
+              </p>
+              <p className="mt-1 text-micro leading-relaxed text-muted">
+                {m.devices.missingBody}
+              </p>
+              <button
+                type="button"
+                onClick={() => go({ name: "scan" })}
+                className="mt-2.5 inline-flex items-center gap-1 text-micro font-semibold text-accent"
+              >
+                {m.devices.missingCta}
+                <Icon name="chevron" size={13} />
+              </button>
+            </div>
           </div>
-        </div>
-      </Panel>
+        </Panel>
+      )}
     </div>
   );
 }

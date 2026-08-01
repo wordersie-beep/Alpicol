@@ -12,7 +12,7 @@ import { toHash, useRoute, type Route } from './app/router';
 import { Skeleton } from './components/ui/primitives';
 import { ToastProvider } from './components/ui/Toast';
 import { useMessages } from './i18n';
-import { auditableDevices, deviceById, FLEET } from './state/fleet';
+import { auditableDevices, deviceById, getFleet } from './state/fleet';
 import { useHealthBadge } from './state/health';
 import { loadAllSettings } from './state/settingsStore';
 
@@ -39,7 +39,7 @@ export default function App() {
   // configurable device instead of rendering an empty screen.
   const resolved = useMemo<Route>(() => {
     if (route.name === 'settings' && !route.id) {
-      const fallback = FLEET.find((d) => d.settings);
+      const fallback = getFleet().find((d) => d.settings);
       return fallback ? { name: 'settings', id: fallback.id } : { name: 'devices' };
     }
     if ((route.name === 'device' || route.name === 'settings') && !deviceById(route.id)) {

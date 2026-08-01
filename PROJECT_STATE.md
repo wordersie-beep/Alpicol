@@ -1,13 +1,13 @@
 # VoltHelm — Project State
 
-**Version:** 1.2.0 · **Date:** 2026-08-01
+**Version:** 1.3.0 · **Date:** 2026-08-01
 Phases 0–4 complete + audit/rebuild of the app layer (1.0.0) + full RU/EN
 localisation (1.1.0) + durable backups, native BLE prerequisites and the GATT
 transport layer (1.2.0).
 
-**Where the honest line is:** the transport layer is written and unit-tested,
-but the UI still runs on the simulation — the device registry is static and the
-scanner does not start a real scan. Screens say so: without Bluetooth the hero
+**Where the honest line is:** the transport layer and the device registry are
+written and unit-tested, but no live device has ever been connected — the
+scanner still fakes discovery. Screens say so: without Bluetooth the hero
 badge reads "Sample data" rather than "Live · 3 devices". Wiring live devices
 into the screens is the next step and needs hardware to verify.
 
@@ -43,16 +43,18 @@ CSP + cache headers configured).
   `ru` is typed as `Messages`, so a missing translation is a compile error.
 - `src/design/tokens.css` — all colour/elevation/motion tokens, light + dark, as CSS
   custom properties in `R G B` form so Tailwind alpha modifiers work.
-- `src/state/` — `fleet.ts` (**the** device registry: one transport + adapter +
-  profile per device, created once), `settingsStore.ts` (shared reactive settings
-  cache over the write pipeline), `health.ts` (audit derivation + scan progress),
-  `telemetry.ts` (single ticking feed), `theme.ts`.
+- `src/state/` — `fleet.ts` (**the** device registry, observable), `useFleet.ts`
+  (React binding, kept separate so `fleet.ts` stays React-free), `pairing.ts`
+  (paired devices that survive a restart, validated on read), `liveFleet.ts`
+  (paired device → registry entry: adapter, profile, transport),
+  `settingsStore.ts` (shared reactive settings cache over the write pipeline),
+  `health.ts` (audit derivation + scan progress), `telemetry.ts`, `theme.ts`.
 - `src/components/` — `ui/` (Panel, Button, Pill, Segmented, Switch, Sheet, Toast,
   Skeleton, EmptyState, Icon set), `charts/` (NetChart, HourBars, Sparkline,
   CellBars, BusRail).
 - `src/screens/` — Helm, Devices, Device, DeviceSettings, Health, Scanner,
   Preferences (language + appearance + about).
-- `core/__tests__/` 164 tests · `src/__tests__/` 65 tests — **229 total**.
+- `core/__tests__/` 164 tests · `src/__tests__/` 90 tests — **254 total**.
 - `tools/` — `shots.mjs` (every screen and state, both languages, both themes,
   reduced-motion assertion), `verify.mjs` (175 functional checks across both
   languages), `render-icons.mjs`.
@@ -111,6 +113,13 @@ CSP + cache headers configured).
   says so, and `detectBle()` is not called at launch because it raises the iOS
   permission prompt — asking before the user wants to find anything is a common
   App Review rejection.
+- **"Everything matches" and "there is nothing to match" are different answers.**
+  An empty registry gets its own screen on the helm, the device list and the
+  health check, because the alternative is telling a user with no devices that
+  his imaginary battery is at 78% and correctly configured.
+- **Anything read back from storage is untrusted.** Chemistry and cell count feed
+  `settingRange()` directly, so a hand-edited pairing entry would widen the
+  voltage walls the UI clamps to; invalid entries are dropped, not defaulted.
 
 ## Protocol status
 | Protocol | Detect | Read | Write | Tests |
@@ -123,7 +132,7 @@ CSP + cache headers configured).
 | *registry* | `detectProtocol` reaches all five | — | — | 7 ✅ |
 
 ## Verified this release
-`npm run verify` — typecheck clean, 229/229 tests, production build.
+`npm run verify` — typecheck clean, 254/254 tests, production build.
 `npm run e2e` — 182/182 functional checks against the real build in Chromium,
 covering both languages: navigation, drill-in, read-only and offline devices,
 write + confirm + rollback, single fix, apply-profile wizard, keyboard focus
@@ -138,11 +147,11 @@ Entry chunk 86 kB (31 kB gz — both message catalogues), React vendor chunk 141
 ## Open tasks (next: Phase 5 — automations + kiosk)
 0. JK write support: verify 0x99 register writes read-back on real JK hardware, then
    flip `capabilities.write`.
-1. **Wire the BLE layer into the UI.** The transport, scanner and permissions all
-   exist; what is missing is a dynamic device registry (`src/state/fleet.ts` is
-   still a constant), a real scan on the Scanner screen, connection lifecycle
-   (retry, reconnect, connection state per device) and the empty state for
-   "no devices paired yet". Needs hardware to verify.
+1. **Wire the BLE layer into the UI.** Transport, scan mapping, permissions, the
+   dynamic registry, pairing persistence and every empty state now exist. What
+   remains: run a real scan from the Scanner screen, add a pair/forget flow, and
+   a connection lifecycle (connect, retry, reconnect, per-device state). Needs
+   hardware to verify.
 2. **WattCycle bench** — verify TDT read constants via nRF Connect, capture vendor-app
    writes (PacketLogger) → fill TDT write registers → flip `capabilities.write`. Also
    verify JBD password registers → enable password change (banner already in UI).

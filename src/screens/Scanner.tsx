@@ -18,7 +18,8 @@ import {
   type Tone,
 } from '../components/ui/primitives';
 import { useMessages } from '../i18n';
-import { FLEET, type DeviceKind } from '../state/fleet';
+import { type DeviceKind } from '../state/fleet';
+import { useFleet } from '../state/useFleet';
 import { resetScan, stopScan, useScanProgress } from '../state/health';
 
 const KIND_ICON: Record<DeviceKind, IconName> = {
@@ -44,15 +45,16 @@ const BLIPS = [
 
 export default function Scanner({ go }: { go: (r: Route) => void }) {
   const m = useMessages();
+  const fleet = useFleet();
   const found = useScanProgress();
 
   useEffect(() => {
-    resetScan(FLEET.length);
+    resetScan(fleet.length);
     return stopScan;
-  }, []);
+  }, [fleet.length]);
 
-  const scanning = found < FLEET.length;
-  const devices = FLEET.slice(0, found);
+  const scanning = found < fleet.length;
+  const devices = fleet.slice(0, found);
 
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-5 pb-8 pt-safe">

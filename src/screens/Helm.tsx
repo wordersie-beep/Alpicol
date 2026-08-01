@@ -9,11 +9,13 @@
  * the stat chips wrap their sublabel instead of truncating, and the "in − out =
  * net" equation is a flex-wrap row rather than a fixed line.
  */
-import { useMemo } from 'react';
-import type { Route } from '../app/router';
-import { BusRail } from '../components/charts/BusRail';
-import { HourBars, NetChart } from '../components/charts/charts';
+import { useMemo } from "react";
+import type { Route } from "../app/router";
+import { BusRail } from "../components/charts/BusRail";
+import { HourBars, NetChart } from "../components/charts/charts";
 import {
+  Button,
+  EmptyState,
   GlyphTile,
   Icon,
   Panel,
@@ -22,43 +24,80 @@ import {
   cx,
   type IconName,
   type Tone,
-} from '../components/ui/primitives';
-import { useBleMode } from '../ble/useBleMode';
-import { useFormat } from '../i18n/format';
-import { FLEET } from '../state/fleet';
-import { useHealthBadge } from '../state/health';
-import { NET_HOURS, SOLAR_HOURS, TOP_CONSUMERS, useTelemetry } from '../state/telemetry';
-import { SettingsButton } from './parts/SettingsButton';
+} from "../components/ui/primitives";
+import { useBleMode } from "../ble/useBleMode";
+import { useFormat } from "../i18n/format";
+import { useFleet } from "../state/useFleet";
+import { useHealthBadge } from "../state/health";
+import {
+  NET_HOURS,
+  SOLAR_HOURS,
+  TOP_CONSUMERS,
+  useTelemetry,
+} from "../state/telemetry";
+import { SettingsButton } from "./parts/SettingsButton";
 
 const CONSUMER_ICON: Record<string, IconName> = {
-  fridge: 'fridge',
-  heater: 'heater',
-  lights: 'lights',
+  fridge: "fridge",
+  heater: "heater",
+  lights: "lights",
 };
 
-const RANK_TONE = ['bg-solar', 'bg-warn', 'bg-accent'];
+const RANK_TONE = ["bg-solar", "bg-warn", "bg-accent"];
 
 export default function Helm({ go }: { go: (r: Route) => void }) {
   const t = useTelemetry();
   const badge = useHealthBadge();
   const f = useFormat();
   const m = f.m;
-  const demo = useBleMode() === 'demo';
+  const demo = useBleMode() === "demo";
 
+  const fleet = useFleet();
   const charging = t.packA > 0.2;
   const packW = t.packA * t.packV;
-  const connected = FLEET.filter((d) => d.connected).length;
+  const connected = fleet.filter((d) => d.connected).length;
 
-  const consumerTotal = useMemo(() => TOP_CONSUMERS.reduce((a, c) => a + c.wh, 0), []);
+  const consumerTotal = useMemo(
+    () => TOP_CONSUMERS.reduce((a, c) => a + c.wh, 0),
+    [],
+  );
   const nowHour = new Date().getHours();
 
-  const healthSummary = !badge.loaded
-    ? m.helm.healthLoading
-    : badge.total === 0
-      ? m.helm.healthAllGood
-      : badge.danger > 0
-        ? m.helm.healthDanger(badge.danger)
-        : m.helm.healthDiffer(badge.total);
+  const healthSummary = badge.empty
+    ? m.helm.healthNoDevices
+    : !badge.loaded
+      ? m.helm.healthLoading
+      : badge.total === 0
+        ? m.helm.healthAllGood
+        : badge.danger > 0
+          ? m.helm.healthDanger(badge.danger)
+          : m.helm.healthDiffer(badge.total);
+
+  /*
+   * With no devices there is nothing to report, and showing the simulation's
+   * 78% would be inventing a battery the user does not have. The screen becomes
+   * an invitation instead.
+   */
+  if (fleet.length === 0) {
+    return (
+      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 pb-safe pt-safe">
+        <div className="panel p-6 text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent">
+            <Icon name="battery" size={24} />
+          </span>
+          <EmptyState
+            title={m.helm.emptyTitle}
+            body={m.helm.emptyBody}
+            action={
+              <Button size="lg" onClick={() => go({ name: "scan" })}>
+                {m.helm.emptyCta}
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl lg:max-w-5xl">
@@ -70,7 +109,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
           className="relative overflow-hidden rounded-hero px-5 pb-5 pt-4 shadow-hero lg:col-span-2"
           style={{
             background:
-              'linear-gradient(155deg, rgb(var(--vh-hero-from)) 0%, rgb(var(--vh-hero-to)) 100%)',
+              "linear-gradient(155deg, rgb(var(--vh-hero-from)) 0%, rgb(var(--vh-hero-to)) 100%)",
           }}
           aria-labelledby="helm-title"
         >
@@ -79,14 +118,18 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
             aria-hidden
             className="pointer-events-none absolute inset-0 opacity-[0.06]"
             style={{
-              backgroundImage: 'repeating-linear-gradient(115deg, #fff 0 1px, transparent 1px 9px)',
+              backgroundImage:
+                "repeating-linear-gradient(115deg, #fff 0 1px, transparent 1px 9px)",
             }}
           />
 
           {/* Wraps at 320 px so the live badge drops below the title instead of
               crowding it — "Бортовая сеть" needs the full line there. */}
           <header className="relative flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-            <h1 id="helm-title" className="min-w-0 text-title font-semibold leading-snug text-heroInk">
+            <h1
+              id="helm-title"
+              className="min-w-0 text-title font-semibold leading-snug text-heroInk"
+            >
               {m.helm.title}
             </h1>
             <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -98,8 +141,8 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
               <span className="flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-micro font-semibold text-heroInk">
                 <span
                   className={cx(
-                    'h-1.5 w-1.5 shrink-0 rounded-full',
-                    demo ? 'bg-solar' : 'bg-charge motion-safe:animate-breathe',
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    demo ? "bg-solar" : "bg-charge motion-safe:animate-breathe",
                   )}
                 />
                 {demo ? m.helm.demoBadge : m.helm.live(connected)}
@@ -115,7 +158,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
                 <span className="text-2xl text-heroInk/60">%</span>
               </p>
               <p className="mt-1.5 text-meta leading-snug text-heroInk/75">
-                {m.helm.ahLeft(String(t.remainingAh))} ·{' '}
+                {m.helm.ahLeft(String(t.remainingAh))} ·{" "}
                 {f.runtime(t.remainingAh, t.packV, t.loadW)}
               </p>
             </div>
@@ -123,8 +166,8 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
             <div className="shrink-0 rounded-control bg-white/12 px-3 py-2 text-right">
               <p
                 className={cx(
-                  'font-mono text-readout font-semibold',
-                  charging ? 'text-charge' : 'text-heroInk',
+                  "font-mono text-readout font-semibold",
+                  charging ? "text-charge" : "text-heroInk",
                 )}
               >
                 {f.wattsSigned(packW)}
@@ -137,42 +180,53 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
 
           {/* signature: the energy bus rail */}
           <div className="relative">
-            <BusRail solarW={t.solarW} batteryA={t.packA} batteryW={packW} loadW={t.loadW} />
+            <BusRail
+              solarW={t.solarW}
+              batteryA={t.packA}
+              batteryW={packW}
+              loadW={t.loadW}
+            />
           </div>
         </section>
 
         {/* ------------------------------------------------------------- health */}
         <button
           type="button"
-          onClick={() => go({ name: 'health' })}
+          onClick={() => go({ name: "health" })}
           className="panel flex w-full items-center gap-3 p-4 text-left transition duration-fast hover:shadow-lift active:scale-[.99] lg:col-span-2"
-          style={{ ['--i' as string]: 1 }}
+          style={{ ["--i" as string]: 1 }}
         >
           <span
             className={cx(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
               !badge.loaded
-                ? 'bg-panel2 text-muted'
+                ? "bg-panel2 text-muted"
                 : badge.danger
-                  ? 'bg-alert/10 text-alert'
+                  ? "bg-alert/10 text-alert"
                   : badge.total
-                    ? 'bg-warn/10 text-warn'
-                    : 'bg-charge/10 text-charge',
+                    ? "bg-warn/10 text-warn"
+                    : "bg-charge/10 text-charge",
             )}
           >
             <Icon name="health" />
           </span>
 
           <span className="min-w-0 flex-1">
-            <span className="block text-body font-semibold">{m.helm.healthTitle}</span>
-            <span className="mt-0.5 block text-micro leading-snug text-muted">{healthSummary}</span>
+            <span className="block text-body font-semibold">
+              {m.helm.healthTitle}
+            </span>
+            <span className="mt-0.5 block text-micro leading-snug text-muted">
+              {healthSummary}
+            </span>
           </span>
 
           {badge.loaded && badge.total > 0 && (
             <span
               className={cx(
-                'shrink-0 rounded-full px-2 py-0.5 font-mono text-meta font-semibold',
-                badge.danger ? 'bg-alert/10 text-alert' : 'bg-warn/10 text-warn',
+                "shrink-0 rounded-full px-2 py-0.5 font-mono text-meta font-semibold",
+                badge.danger
+                  ? "bg-alert/10 text-alert"
+                  : "bg-warn/10 text-warn",
               )}
             >
               {badge.total}
@@ -184,7 +238,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
         {/* -------------------------------------------------------------- chips */}
         <section
           className="grid grid-cols-2 gap-2.5 lg:col-span-2 lg:grid-cols-4"
-          style={{ ['--i' as string]: 2 }}
+          style={{ ["--i" as string]: 2 }}
           aria-label={m.helm.statsLabel}
         >
           <StatChip
@@ -195,10 +249,12 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
           />
           <StatChip
             icon="battery"
-            tone={charging ? 'charge' : 'warn'}
+            tone={charging ? "charge" : "warn"}
             value={`${f.percent(t.soc)} · ${f.ampsSigned(t.packA)}`}
-            label={charging ? m.helm.batteryCharging : m.helm.batteryDischarging}
-            onClick={() => go({ name: 'device', id: 'wattcycle-314' })}
+            label={
+              charging ? m.helm.batteryCharging : m.helm.batteryDischarging
+            }
+            onClick={() => go({ name: "device", id: "wattcycle-314" })}
           />
           <StatChip
             icon="dcdc"
@@ -207,7 +263,12 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
             value={m.helm.engineOff}
             label={m.helm.alternatorChip}
           />
-          <StatChip icon="plug" tone="accent" value={f.watts(t.loadW)} label={m.helm.loadsChip} />
+          <StatChip
+            icon="plug"
+            tone="accent"
+            value={f.watts(t.loadW)}
+            label={m.helm.loadsChip}
+          />
         </section>
 
         {/* ------------------------------------------------------- battery today */}
@@ -215,7 +276,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
           <PanelHeader
             title={m.helm.batteryToday}
             action={
-              <Pill tone={charging ? 'charge' : 'warn'} dot={false}>
+              <Pill tone={charging ? "charge" : "warn"} dot={false}>
                 <span className="font-mono">{f.wattsSigned(packW)}</span>
               </Pill>
             }
@@ -223,27 +284,39 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
 
           <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-meta">
             <Icon name="bolt" size={13} className="text-charge" />
-            <span className="font-mono font-semibold text-charge">{f.kwh(t.yieldWh)}</span>
+            <span className="font-mono font-semibold text-charge">
+              {f.kwh(t.yieldWh)}
+            </span>
             <span className="text-muted">{m.helm.energyIn}</span>
             <span className="mx-0.5 text-faint">−</span>
-            <span className="font-mono font-semibold text-warn">{f.kwh(t.consumedWh)}</span>
+            <span className="font-mono font-semibold text-warn">
+              {f.kwh(t.consumedWh)}
+            </span>
             <span className="text-muted">{m.helm.energyOut}</span>
             <span className="mx-0.5 text-faint">=</span>
-            <span className="font-mono font-semibold">{f.kwh(t.yieldWh - t.consumedWh)}</span>
+            <span className="font-mono font-semibold">
+              {f.kwh(t.yieldWh - t.consumedWh)}
+            </span>
           </p>
 
           <div className="mt-3">
             <NetChart
               data={NET_HOURS}
               unit={m.units.W}
-              summary={m.a11y.netChartSummary(f.kwh(t.yieldWh), f.kwh(t.consumedWh))}
+              summary={m.a11y.netChartSummary(
+                f.kwh(t.yieldWh),
+                f.kwh(t.consumedWh),
+              )}
             />
           </div>
         </Panel>
 
         {/* ---------------------------------------------------------- consumers */}
         <Panel className="p-4" index={4}>
-          <PanelHeader title={m.helm.consumersTitle} hint={m.helm.consumersHint} />
+          <PanelHeader
+            title={m.helm.consumersTitle}
+            hint={m.helm.consumersHint}
+          />
           <ul className="mt-1 divide-y divide-line">
             {TOP_CONSUMERS.map((c, i) => {
               const share = Math.round((c.wh / consumerTotal) * 100);
@@ -254,7 +327,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
                     <Icon name={CONSUMER_ICON[c.id]} />
                     <span
                       className={cx(
-                        'absolute -bottom-1 -left-1 flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white',
+                        "absolute -bottom-1 -left-1 flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white",
                         RANK_TONE[i],
                       )}
                       aria-hidden
@@ -277,7 +350,10 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
                     <span className="mt-1.5 flex items-center gap-2">
                       <span className="h-1 flex-1 overflow-hidden rounded-full bg-panel2">
                         <span
-                          className={cx('block h-full rounded-full', RANK_TONE[i])}
+                          className={cx(
+                            "block h-full rounded-full",
+                            RANK_TONE[i],
+                          )}
                           style={{ width: `${share}%` }}
                         />
                       </span>
@@ -355,7 +431,10 @@ function StatChip({
          * hides the number the chip exists to show.
          */}
         <span
-          className={cx('block line-clamp-2 text-body font-semibold leading-snug', mono && 'font-mono')}
+          className={cx(
+            "block line-clamp-2 text-body font-semibold leading-snug",
+            mono && "font-mono",
+          )}
         >
           {value}
         </span>
@@ -366,13 +445,17 @@ function StatChip({
     </>
   );
 
-  const className = 'panel flex w-full items-center gap-3 px-3.5 py-3 text-left';
+  const className =
+    "panel flex w-full items-center gap-3 px-3.5 py-3 text-left";
 
   return onClick ? (
     <button
       type="button"
       onClick={onClick}
-      className={cx(className, 'transition duration-fast hover:shadow-lift active:scale-[.98]')}
+      className={cx(
+        className,
+        "transition duration-fast hover:shadow-lift active:scale-[.98]",
+      )}
     >
       {body}
     </button>

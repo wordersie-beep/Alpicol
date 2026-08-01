@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { LIFEPO4_12V_BMS } from '../../core/profiles';
 import { auditSettings } from '../../core/profiles';
-import { backupStore, deviceById, FLEET } from '../state/fleet';
+import { backupStore, deviceById, getFleet } from '../state/fleet';
 import {
   __resetSettingsStore,
   commitSetting,
@@ -24,12 +24,12 @@ beforeEach(async () => {
 
 describe('fleet registry', () => {
   it('describes each device exactly once', () => {
-    const ids = FLEET.map((d) => d.id);
+    const ids = getFleet().map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('gives every settings-capable device a profile to be measured against', () => {
-    for (const d of FLEET) {
+    for (const d of getFleet()) {
       if (d.settings) expect(d.profile, `${d.id} has settings but no profile`).toBeDefined();
     }
   });
