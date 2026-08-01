@@ -83,21 +83,155 @@ export function diffSnapshots(a: SettingsValues, b: SettingsValues): SnapshotDif
   return out;
 }
 
-/** Storage abstraction — localStorage now, SQLite in Phase 5. */
+/** Storage abstraction — key/value now, SQLite in Phase 5. */
 export interface BackupStore {
   save(snap: SettingsSnapshot): void;
   list(deviceId: string): SettingsSnapshot[];
   latest(deviceId: string): SettingsSnapshot | null;
+  /** True when snapshots outlive the session. The UI must not promise what it cannot do. */
+  readonly durable: boolean;
 }
 
+const byNewest = (a: SettingsSnapshot, b: SettingsSnapshot) => b.ts - a.ts;
+
+/**
+ * Session-only store. Kept for tests and for the (unlikely) case where no
+ * storage is available at all — see `persistentBackupStore`.
+ */
 export function memoryBackupStore(): BackupStore {
   const all: SettingsSnapshot[] = [];
+  const list = (deviceId: string) => all.filter((s) => s.deviceId === deviceId).sort(byNewest);
   return {
-    save: (s) => all.push(s),
-    list: (d) => all.filter((s) => s.deviceId === d).sort((x, y) => y.ts - x.ts),
-    latest(d) {
-      const l = this.list(d);
-      return l.length ? l[0] : null;
+    durable: false,
+    save: (s) => {
+      all.push(s);
     },
+    list,
+    // Not `this.list` — the old version broke the moment a caller destructured
+    // the store, which is exactly how hooks tend to consume it.
+    latest: (deviceId) => list(deviceId)[0] ?? null,
+  };
+}
+
+/* --------------------------- persistent backups --------------------------- */
+
+/** The slice of `localStorage` this needs. Keeps `core` free of DOM types. */
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+const STORE_KEY = 'volthelm.backups';
+const STORE_VERSION = 1;
+const DEFAULT_MAX_PER_DEVICE = 10;
+
+interface StoredEnvelope {
+  version: number;
+  snapshots: SettingsSnapshot[];
+}
+
+/** Anything read back from storage is untrusted — a hand-edited value must not crash a write. */
+function isSnapshot(value: unknown): value is SettingsSnapshot {
+  if (typeof value !== 'object' || value === null) return false;
+  const s = value as Partial<SettingsSnapshot>;
+  if (typeof s.deviceId !== 'string' || typeof s.protocol !== 'string') return false;
+  if (typeof s.ts !== 'number' || !Number.isFinite(s.ts)) return false;
+  if (typeof s.values !== 'object' || s.values === null) return false;
+  return Object.values(s.values).every((v) => typeof v === 'number' && Number.isFinite(v));
+}
+
+/**
+ * Backups that survive a restart.
+ *
+ * Until 1.1 backups lived in memory, so "one tap restores the snapshot" stopped
+ * being true the moment the app was reopened — for a tool that writes to battery
+ * protection registers, that gap between promise and behaviour is the worst kind
+ * of defect. Snapshots are now written to key/value storage, capped per device
+ * so they cannot grow without bound.
+ *
+ * Failure policy: storage problems (private mode, quota) must never block a
+ * write to the device. The in-memory mirror always works, and `durable` reports
+ * honestly whether persistence actually succeeded, so the UI can adjust what it
+ * claims rather than lie.
+ */
+export function persistentBackupStore(
+  storage: KeyValueStorage,
+  options: { key?: string; maxPerDevice?: number } = {},
+): BackupStore {
+  const key = options.key ?? STORE_KEY;
+  const maxPerDevice = Math.max(1, options.maxPerDevice ?? DEFAULT_MAX_PER_DEVICE);
+
+  let durable = true;
+  let all: SettingsSnapshot[] = read();
+
+  function read(): SettingsSnapshot[] {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return [];
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        (parsed as StoredEnvelope).version !== STORE_VERSION ||
+        !Array.isArray((parsed as StoredEnvelope).snapshots)
+      ) {
+        // Unknown or future schema: drop it rather than guess at its meaning.
+        storage.removeItem(key);
+        return [];
+      }
+      return (parsed as StoredEnvelope).snapshots.filter(isSnapshot);
+    } catch {
+      durable = false;
+      return [];
+    }
+  }
+
+  /** Newest `maxPerDevice` snapshots per device, newest first overall. */
+  function prune(snapshots: SettingsSnapshot[]): SettingsSnapshot[] {
+    const perDevice = new Map<string, SettingsSnapshot[]>();
+    for (const snap of [...snapshots].sort(byNewest)) {
+      const bucket = perDevice.get(snap.deviceId) ?? [];
+      if (bucket.length < maxPerDevice) {
+        bucket.push(snap);
+        perDevice.set(snap.deviceId, bucket);
+      }
+    }
+    return [...perDevice.values()].flat().sort(byNewest);
+  }
+
+  function persist(snapshots: SettingsSnapshot[]): void {
+    const envelope: StoredEnvelope = { version: STORE_VERSION, snapshots };
+    try {
+      storage.setItem(key, JSON.stringify(envelope));
+      durable = true;
+    } catch {
+      // Out of quota: keep only the newest snapshot per device and retry once.
+      try {
+        const minimal = prune(snapshots).filter(
+          (s, i, arr) => arr.findIndex((o) => o.deviceId === s.deviceId) === i,
+        );
+        storage.setItem(key, JSON.stringify({ version: STORE_VERSION, snapshots: minimal }));
+        all = minimal;
+        durable = true;
+      } catch {
+        // Storage is unusable. The write itself must still go ahead.
+        durable = false;
+      }
+    }
+  }
+
+  const list = (deviceId: string) => all.filter((s) => s.deviceId === deviceId).sort(byNewest);
+
+  return {
+    get durable() {
+      return durable;
+    },
+    save(snap) {
+      all = prune([...all, snap]);
+      persist(all);
+    },
+    list,
+    latest: (deviceId) => list(deviceId)[0] ?? null,
   };
 }

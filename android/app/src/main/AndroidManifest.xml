@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -38,4 +39,35 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!--
+      Bluetooth Low Energy.
+
+      Android 12 (API 31) split the old blanket BLUETOOTH permission into
+      BLUETOOTH_SCAN and BLUETOOTH_CONNECT, both requested at runtime.
+      `neverForLocation` is a promise to the platform that VoltHelm does not
+      derive the user's position from BLE scan results — it does not, and that
+      declaration is what lets the app scan without asking for location on
+      Android 12+.
+    -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:targetApi="s" />
+
+    <!-- Android 11 and older: the pre-split permissions. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <!--
+      On API 23–30 a BLE scan returns nothing at all without location access,
+      however unrelated to location the scan actually is. Capped at 30 so newer
+      devices are never asked for it.
+    -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+
+    <!-- BLE is what the app is for; it is not optional. -->
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 </manifest>

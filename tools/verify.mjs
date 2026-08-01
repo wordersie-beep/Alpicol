@@ -223,6 +223,75 @@ for (const [locale, t] of Object.entries(T)) {
   );
 }
 
+/* ============================== backups must outlive the app ============== */
+await withPage(
+  'durable-backups',
+  async (page) => {
+    // The app tells the user "one tap restores the snapshot". What has to
+    // survive a restart is the *snapshot*, not the device's own value: the
+    // bench transport is a simulated device and forgets its registers on
+    // reload, whereas a real BMS keeps them in EEPROM.
+    await page.goto(`${BASE}/#/device/wattcycle-314/settings`);
+    await page.waitForTimeout(1200);
+
+    check(
+      'durable: no rollback is offered before any write',
+      await page.getByRole('button', { name: 'Roll back' }).isDisabled(),
+    );
+
+    await page.getByLabel(/^Increase Cell undervoltage/).click();
+    await page.waitForTimeout(200);
+    await page.getByRole('button', { name: 'Write', exact: true }).nth(1).click();
+    await page.waitForTimeout(400);
+    await page.getByRole('button', { name: 'Write to device' }).click();
+    await page.waitForTimeout(1400);
+
+    const stored = await page.evaluate(() => localStorage.getItem('volthelm.backups'));
+    check('durable: the snapshot reached storage', stored !== null && stored.includes('wattcycle-314'));
+
+    const envelope = JSON.parse(stored ?? '{}');
+    check('durable: the payload is versioned', envelope.version === 1, JSON.stringify(envelope).slice(0, 80));
+    check(
+      'durable: the snapshot holds the pre-write value',
+      envelope.snapshots?.[0]?.values?.cell_uvp === 2.5,
+      JSON.stringify(envelope.snapshots?.[0]?.values ?? {}),
+    );
+
+    // Full reload — this is exactly what silently discarded the backup before 1.1.
+    await page.reload();
+    await page.waitForTimeout(1500);
+
+    check(
+      'durable: rollback is still offered after a restart',
+      await page.getByRole('button', { name: 'Roll back' }).isEnabled(),
+    );
+
+    const backupLine = await page.getByText(/Last snapshot/).innerText();
+    check('durable: the snapshot is stamped with a time', /\d{1,2}[:.]\d{2}/.test(backupLine), backupLine);
+
+    // And it actually restores: push the device away from the snapshot first,
+    // because the reloaded bench starts from its factory preset.
+    await page.getByLabel(/^Increase Cell undervoltage/).click();
+    await page.waitForTimeout(200);
+    await page.getByRole('button', { name: 'Write', exact: true }).nth(1).click();
+    await page.waitForTimeout(400);
+    await page.getByRole('button', { name: 'Write to device' }).click();
+    await page.waitForTimeout(1400);
+
+    await page.getByRole('button', { name: 'Roll back' }).click();
+    await page.waitForTimeout(1600);
+    const restored = await page
+      .getByRole('group', { name: /^Cell undervoltage/ })
+      .innerText();
+    check(
+      'durable: rollback restored the snapshot after a restart',
+      restored.replace(/\s+/g, ' ').trim().startsWith('2.500'),
+      restored.replace(/\s+/g, ' ').trim(),
+    );
+  },
+  { ...seed('en'), locale: 'en-GB' },
+);
+
 /* ============================================ language switching at runtime */
 await withPage(
   'switch',

@@ -22,7 +22,11 @@ import {
 import { jbdSettingsAdapter } from '../../core/protocols/jbd';
 import { makeRenogySettingsAdapter } from '../../core/protocols/renogy';
 import type { Chemistry } from '../../core/safety';
-import { memoryBackupStore, type BackupStore } from '../../core/settings';
+import {
+  memoryBackupStore,
+  persistentBackupStore,
+  type BackupStore,
+} from '../../core/settings';
 import type { SettingsAdapter, Transport } from '../../core/write-session';
 
 export type DeviceKind = 'battery' | 'shunt' | 'solar' | 'dcdc';
@@ -143,5 +147,13 @@ export const auditableDevices = (): FleetDevice[] =>
  * Backups are shared across the whole app: a snapshot taken by an automatic
  * pre-write backup on the Health screen must be roll-back-able from the device
  * settings screen. One store, keyed by device id.
+ *
+ * Persistent, so "one tap restores the snapshot" is still true tomorrow. Falls
+ * back to a session-only store only where `localStorage` does not exist at all
+ * (SSR, a stripped WebView); `backupStore.durable` says which one is in play so
+ * the UI can tell the user the truth.
  */
-export const backupStore: BackupStore = memoryBackupStore();
+export const backupStore: BackupStore =
+  typeof localStorage === 'undefined'
+    ? memoryBackupStore()
+    : persistentBackupStore(localStorage);

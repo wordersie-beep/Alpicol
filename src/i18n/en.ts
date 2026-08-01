@@ -185,8 +185,10 @@ export const en = {
     modeExpert: 'Expert — all registers',
 
     backupTitle: 'Backup before every write',
-    backupNone: 'No writes yet this session',
-    backupLast: (time: string) => `Last snapshot at ${time}`,
+    backupNone: 'No backup taken yet',
+    /** `stamp` already carries the date when the snapshot is not from today. */
+    backupLast: (stamp: string) => `Last snapshot — ${stamp}`,
+    backupNotDurable: 'This device cannot store backups, so they are lost when the app closes.',
     rollback: 'Roll back',
 
     passwordBanner:

@@ -244,8 +244,13 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
         <div className="min-w-0 flex-1">
           <p className="text-meta font-semibold leading-snug">{m.settings.backupTitle}</p>
           <p className="mt-0.5 text-micro leading-snug text-muted">
-            {backup ? m.settings.backupLast(f.time(backup.ts)) : m.settings.backupNone}
+            {backup ? m.settings.backupLast(f.backupStamp(backup.ts)) : m.settings.backupNone}
           </p>
+          {!backupStore.durable && (
+            <p className="mt-1 text-legend normal-case leading-snug text-warn">
+              {m.settings.backupNotDurable}
+            </p>
+          )}
         </div>
         <Button
           size="sm"

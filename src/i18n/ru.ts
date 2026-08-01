@@ -190,8 +190,10 @@ export const ru: Messages = {
     modeExpert: 'Эксперт — все регистры',
 
     backupTitle: 'Резервная копия перед каждой записью',
-    backupNone: 'В этой сессии записей ещё не было',
-    backupLast: (time) => `Последний снимок в ${time}`,
+    backupNone: 'Копий пока нет',
+    backupLast: (stamp) => `Последний снимок — ${stamp}`,
+    backupNotDurable:
+      'Это устройство не может хранить копии, поэтому они теряются при закрытии приложения.',
     rollback: 'Откатить',
 
     passwordBanner:

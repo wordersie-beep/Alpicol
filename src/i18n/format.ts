@@ -64,6 +64,12 @@ export interface Formatter {
   runtime(remainingAh: number, packV: number, loadW: number): string;
   /** Locale-aware wall clock, no seconds. */
   time(ts: number): string;
+  /**
+   * When a snapshot was taken. Shows the date only when it is not from today —
+   * a bare "14:32" on a snapshot from last week reads as if it were minutes ago,
+   * which matters when the next tap restores it.
+   */
+  backupStamp(ts: number): string;
 }
 
 export function createFormatter(m: Messages): Formatter {
@@ -104,6 +110,19 @@ export function createFormatter(m: Messages): Formatter {
 
     time: (ts) =>
       new Date(ts).toLocaleTimeString(m.locale.tag, { hour: '2-digit', minute: '2-digit' }),
+
+    backupStamp(ts) {
+      const when = new Date(ts);
+      const time = when.toLocaleTimeString(m.locale.tag, { hour: '2-digit', minute: '2-digit' });
+      const today = new Date();
+      const sameDay =
+        when.getFullYear() === today.getFullYear() &&
+        when.getMonth() === today.getMonth() &&
+        when.getDate() === today.getDate();
+      if (sameDay) return time;
+      const date = when.toLocaleDateString(m.locale.tag, { day: '2-digit', month: '2-digit' });
+      return `${date}, ${time}`;
+    },
   };
 }
 
