@@ -11,8 +11,9 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from 'react';
-import { signalLabel, signalLevel } from '../../lib/format';
-import { TIER_LABEL, type Tier } from '../../state/fleet';
+import { useMessages } from '../../i18n';
+import { signalLevel } from '../../lib/format';
+import type { Tier } from '../../state/fleet';
 
 export const cx = (...parts: Array<string | false | null | undefined>): string =>
   parts.filter(Boolean).join(' ');
@@ -183,22 +184,26 @@ export function Pill({
 }
 
 export function TierChip({ tier }: { tier: Tier }) {
+  const m = useMessages();
   return (
-    <span className="rounded-well bg-panel2 px-1.5 py-0.5 font-mono text-legend text-muted">
-      T{tier} · {TIER_LABEL[tier]}
+    <span className="rounded-well bg-panel2 px-1.5 py-0.5 text-legend normal-case text-muted">
+      {m.devices.tier(tier, m.devices.tierLabels[tier])}
     </span>
   );
 }
 
 /* -------------------------------- signal --------------------------------- */
 
+const STRENGTH = ['signalVeryWeak', 'signalWeak', 'signalGood', 'signalStrong'] as const;
+
 export function SignalBars({ rssi }: { rssi: number }) {
+  const m = useMessages();
   const level = signalLevel(rssi);
   return (
     <span
       className="inline-flex items-end gap-[2px]"
-      title={`${rssi} dBm`}
-      aria-label={`${signalLabel(rssi)}, ${rssi} dBm`}
+      title={`${rssi} ${m.units.dBm}`}
+      aria-label={m.a11y.signalLabel(m.a11y[STRENGTH[level]], rssi)}
     >
       {[0, 1, 2].map((i) => (
         <span
@@ -352,6 +357,7 @@ export const ICON = {
   heater: 'M12 3c3 4 6 6 6 10a6 6 0 1 1-12 0c0-4 3-6 6-10z',
   lights: 'M9.5 18.5h5M10.5 21h3M12 3a6 6 0 0 0-4 10.4c.7.6 1 1.4 1 2.1h6c0-.7.3-1.5 1-2.1A6 6 0 0 0 12 3z',
   theme: 'M12 3.5a8.5 8.5 0 1 0 8.5 8.5A6.5 6.5 0 0 1 12 3.5z',
+  gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-2.87 1.2v.17a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-2.93-1.16l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 3.12 14H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.25 7.07l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 10 3.12V3a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 2.93 1.16l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 20.88 10H21a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z',
 } as const;
 
 export type IconName = keyof typeof ICON;

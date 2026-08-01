@@ -93,8 +93,38 @@ export function settingRange(id: SettingId, chemistry: Chemistry, cellCount = 4)
   }
 }
 
+/**
+ * Every rule the safety layer can reject a write for.
+ * The UI translates by `code`; `reason` stays as an English fallback for logs
+ * and for callers that have no message catalogue.
+ */
+export type ValidationCode =
+  | 'not_a_number'
+  | 'out_of_range'
+  | 'cell_ov_release'
+  | 'cell_uv_release'
+  | 'pack_ov_release'
+  | 'pack_uv_release'
+  | 'chg_ot_release'
+  | 'chg_ut_release'
+  | 'balance_below_ovp'
+  | 'float_below_boost'
+  | 'boost_below_limit'
+  | 'limit_below_ov'
+  | 'equalize_below_boost'
+  | 'boost_return_below_float'
+  | 'batt_type_integer'
+  | 'cycle_exceeds_design'
+  | 'above_cell_max'
+  | 'below_cell_min'
+  | 'charge_below_min_temp';
+
 export interface ValidationIssue {
   id: SettingId;
+  code: ValidationCode;
+  /** Numbers referenced by the message (limits, thresholds), for interpolation. */
+  params: Record<string, number | string>;
+  /** English fallback — the UI prefers `code`. */
   reason: string;
 }
 
@@ -113,58 +143,99 @@ export function validateWrite(
   cellCount = 4,
 ): ValidationResult {
   const issues: ValidationIssue[] = [];
-  if (!Number.isFinite(value)) return { ok: false, issues: [{ id, reason: 'Value is not a number' }] };
+  const fail = (
+    code: ValidationCode,
+    reason: string,
+    params: Record<string, number | string> = {},
+  ) => issues.push({ id, code, params, reason });
 
+  if (!Number.isFinite(value)) {
+    return { ok: false, issues: [{ id, code: 'not_a_number', params: {}, reason: 'Value is not a number' }] };
+  }
+
+  const chem = chemistry.toUpperCase();
   const rg = settingRange(id, chemistry, cellCount);
   if (value < rg.min || value > rg.max) {
-    issues.push({ id, reason: `Out of safe range ${rg.min}–${rg.max} for ${chemistry.toUpperCase()}` });
+    fail('out_of_range', `Out of safe range ${rg.min}–${rg.max} for ${chem}`, {
+      min: rg.min,
+      max: rg.max,
+      chemistry: chem,
+    });
   }
 
   const next: SettingsValues = { ...current, [id]: value };
   const v = (k: SettingId) => next[k];
 
-  const need = (cond: boolean, reason: string) => { if (!cond) issues.push({ id, reason }); };
+  const need = (
+    cond: boolean,
+    code: ValidationCode,
+    reason: string,
+    params: Record<string, number | string> = {},
+  ) => {
+    if (!cond) fail(code, reason, params);
+  };
 
   // hysteresis: release must sit on the safe side of the trip point
   if (v('cell_ovp') !== undefined && v('cell_ovp_rel') !== undefined)
-    need(v('cell_ovp_rel')! <= v('cell_ovp')! - 0.02, 'OV release must be ≥20 mV below OV trip');
+    need(v('cell_ovp_rel')! <= v('cell_ovp')! - 0.02, 'cell_ov_release',
+      'OV release must be ≥20 mV below OV trip', { mv: 20 });
   if (v('cell_uvp') !== undefined && v('cell_uvp_rel') !== undefined)
-    need(v('cell_uvp_rel')! >= v('cell_uvp')! + 0.05, 'UV release must be ≥50 mV above UV trip');
+    need(v('cell_uvp_rel')! >= v('cell_uvp')! + 0.05, 'cell_uv_release',
+      'UV release must be ≥50 mV above UV trip', { mv: 50 });
   if (v('pack_ovp') !== undefined && v('pack_ovp_rel') !== undefined)
-    need(v('pack_ovp_rel')! <= v('pack_ovp')! - 0.05, 'Pack OV release must be below trip');
+    need(v('pack_ovp_rel')! <= v('pack_ovp')! - 0.05, 'pack_ov_release',
+      'Pack OV release must be below trip');
   if (v('pack_uvp') !== undefined && v('pack_uvp_rel') !== undefined)
-    need(v('pack_uvp_rel')! >= v('pack_uvp')! + 0.1, 'Pack UV release must be above trip');
+    need(v('pack_uvp_rel')! >= v('pack_uvp')! + 0.1, 'pack_uv_release',
+      'Pack UV release must be above trip');
   if (v('chg_ot') !== undefined && v('chg_ot_rel') !== undefined)
-    need(v('chg_ot_rel')! <= v('chg_ot')! - 2, 'OT release must be ≥2 °C below trip');
+    need(v('chg_ot_rel')! <= v('chg_ot')! - 2, 'chg_ot_release',
+      'OT release must be ≥2 °C below trip', { deg: 2 });
   if (v('chg_ut') !== undefined && v('chg_ut_rel') !== undefined)
-    need(v('chg_ut_rel')! >= v('chg_ut')! + 2, 'UT release must be ≥2 °C above trip');
+    need(v('chg_ut_rel')! >= v('chg_ut')! + 2, 'chg_ut_release',
+      'UT release must be ≥2 °C above trip', { deg: 2 });
 
   // balancing must engage below the OV trip point
   if (v('bal_start') !== undefined && v('cell_ovp') !== undefined)
-    need(v('bal_start')! <= v('cell_ovp')! - 0.05, 'Balance start must be ≥50 mV below cell OV');
+    need(v('bal_start')! <= v('cell_ovp')! - 0.05, 'balance_below_ovp',
+      'Balance start must be ≥50 mV below cell OV', { mv: 50 });
 
   // charging setpoint ladder: float < boost ≤ limit − 0.2 < OV; equalize ≥ boost
   if (v('chg_float') !== undefined && v('chg_boost') !== undefined)
-    need(v('chg_float')! <= v('chg_boost')! - 0.2, 'Float must be ≥0.2 V below boost');
+    need(v('chg_float')! <= v('chg_boost')! - 0.2, 'float_below_boost',
+      'Float must be ≥0.2 V below boost', { volts: 0.2 });
   if (v('chg_boost') !== undefined && v('chg_limit') !== undefined)
-    need(v('chg_boost')! <= v('chg_limit')! - 0.2, 'Boost must be ≥0.2 V below charge limit');
+    need(v('chg_boost')! <= v('chg_limit')! - 0.2, 'boost_below_limit',
+      'Boost must be ≥0.2 V below charge limit', { volts: 0.2 });
   if (v('chg_limit') !== undefined && v('chg_ov') !== undefined)
-    need(v('chg_limit')! <= v('chg_ov')! - 0.5, 'Charge limit must be ≥0.5 V below OV threshold');
+    need(v('chg_limit')! <= v('chg_ov')! - 0.5, 'limit_below_ov',
+      'Charge limit must be ≥0.5 V below OV threshold', { volts: 0.5 });
   if (v('chg_eq') !== undefined && v('chg_boost') !== undefined)
-    need(v('chg_eq')! >= v('chg_boost')!, 'Equalize below boost is invalid — set equal to boost to disable');
+    need(v('chg_eq')! >= v('chg_boost')!, 'equalize_below_boost',
+      'Equalize below boost is invalid — set equal to boost to disable');
   if (v('chg_boost_rec') !== undefined && v('chg_float') !== undefined)
-    need(v('chg_boost_rec')! <= v('chg_float')! - 0.2, 'Boost return must be below float');
-  if (id === 'batt_type') need(Number.isInteger(value), 'Battery type must be an integer code 1–5');
+    need(v('chg_boost_rec')! <= v('chg_float')! - 0.2, 'boost_return_below_float',
+      'Boost return must be below float', { volts: 0.2 });
+  if (id === 'batt_type')
+    need(Number.isInteger(value), 'batt_type_integer', 'Battery type must be an integer code 1–5');
 
   // capacity ordering
   if (v('cycle_cap') !== undefined && v('design_cap') !== undefined)
-    need(v('cycle_cap')! <= v('design_cap')!, 'Cycle capacity cannot exceed design capacity');
+    need(v('cycle_cap')! <= v('design_cap')!, 'cycle_exceeds_design',
+      'Cycle capacity cannot exceed design capacity');
 
   // chemistry absolute walls (defence in depth, even if a range above drifts)
   const abs = CHEM[chemistry];
-  if (id === 'cell_ovp') need(value <= abs.cellAbsMax, `Above absolute cell max ${abs.cellAbsMax} V`);
-  if (id === 'cell_uvp') need(value >= abs.cellAbsMin, `Below absolute cell min ${abs.cellAbsMin} V`);
-  if (id === 'chg_ut') need(value >= abs.chgUtMin, `Charging below ${abs.chgUtMin} °C is forbidden for ${chemistry.toUpperCase()}`);
+  if (id === 'cell_ovp')
+    need(value <= abs.cellAbsMax, 'above_cell_max',
+      `Above absolute cell max ${abs.cellAbsMax} V`, { max: abs.cellAbsMax });
+  if (id === 'cell_uvp')
+    need(value >= abs.cellAbsMin, 'below_cell_min',
+      `Below absolute cell min ${abs.cellAbsMin} V`, { min: abs.cellAbsMin });
+  if (id === 'chg_ut')
+    need(value >= abs.chgUtMin, 'charge_below_min_temp',
+      `Charging below ${abs.chgUtMin} °C is forbidden for ${chem}`,
+      { min: abs.chgUtMin, chemistry: chem });
 
   return issues.length ? { ok: false, issues } : { ok: true };
 }

@@ -4,11 +4,15 @@
  * One job: answer "is my power OK right now, and is anything set wrong?"
  * before the user scrolls. So: state of charge, the bus rail showing where the
  * energy is actually going, and the health check — everything else is below.
+ *
+ * Localisation notes: Russian labels run 30–60% longer than English ones, so
+ * the stat chips wrap their sublabel instead of truncating, and the "in − out =
+ * net" equation is a flex-wrap row rather than a fixed line.
  */
-import { useMemo } from "react";
-import type { Route } from "../app/router";
-import { BusRail } from "../components/charts/BusRail";
-import { HourBars, NetChart } from "../components/charts/charts";
+import { useMemo } from 'react';
+import type { Route } from '../app/router';
+import { BusRail } from '../components/charts/BusRail';
+import { HourBars, NetChart } from '../components/charts/charts';
 import {
   GlyphTile,
   Icon,
@@ -18,46 +22,41 @@ import {
   cx,
   type IconName,
   type Tone,
-} from "../components/ui/primitives";
-import {
-  amps,
-  kwh,
-  percent,
-  runtimeEstimate,
-  signed,
-  watts,
-} from "../lib/format";
-import { FLEET } from "../state/fleet";
-import { healthSummary, useHealthBadge } from "../state/health";
-import {
-  NET_HOURS,
-  SOLAR_HOURS,
-  TOP_CONSUMERS,
-  useTelemetry,
-} from "../state/telemetry";
-import { ThemeToggle } from "./parts/ThemeToggle";
+} from '../components/ui/primitives';
+import { useFormat } from '../i18n/format';
+import { FLEET } from '../state/fleet';
+import { useHealthBadge } from '../state/health';
+import { NET_HOURS, SOLAR_HOURS, TOP_CONSUMERS, useTelemetry } from '../state/telemetry';
+import { SettingsButton } from './parts/SettingsButton';
 
 const CONSUMER_ICON: Record<string, IconName> = {
-  fridge: "fridge",
-  heater: "heater",
-  lights: "lights",
+  fridge: 'fridge',
+  heater: 'heater',
+  lights: 'lights',
 };
 
-const RANK_TONE = ["bg-solar", "bg-warn", "bg-accent"];
+const RANK_TONE = ['bg-solar', 'bg-warn', 'bg-accent'];
 
 export default function Helm({ go }: { go: (r: Route) => void }) {
   const t = useTelemetry();
   const badge = useHealthBadge();
+  const f = useFormat();
+  const m = f.m;
 
   const charging = t.packA > 0.2;
   const packW = t.packA * t.packV;
   const connected = FLEET.filter((d) => d.connected).length;
 
-  const consumerTotal = useMemo(
-    () => TOP_CONSUMERS.reduce((a, c) => a + c.wh, 0),
-    [],
-  );
+  const consumerTotal = useMemo(() => TOP_CONSUMERS.reduce((a, c) => a + c.wh, 0), []);
   const nowHour = new Date().getHours();
+
+  const healthSummary = !badge.loaded
+    ? m.helm.healthLoading
+    : badge.total === 0
+      ? m.helm.healthAllGood
+      : badge.danger > 0
+        ? m.helm.healthDanger(badge.danger)
+        : m.helm.healthDiffer(badge.total);
 
   return (
     <div className="mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl lg:max-w-5xl">
@@ -69,7 +68,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
           className="relative overflow-hidden rounded-hero px-5 pb-5 pt-4 shadow-hero lg:col-span-2"
           style={{
             background:
-              "linear-gradient(155deg, rgb(var(--vh-hero-from)) 0%, rgb(var(--vh-hero-to)) 100%)",
+              'linear-gradient(155deg, rgb(var(--vh-hero-from)) 0%, rgb(var(--vh-hero-to)) 100%)',
           }}
           aria-labelledby="helm-title"
         >
@@ -78,24 +77,22 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
             aria-hidden
             className="pointer-events-none absolute inset-0 opacity-[0.06]"
             style={{
-              backgroundImage:
-                "repeating-linear-gradient(115deg, #fff 0 1px, transparent 1px 9px)",
+              backgroundImage: 'repeating-linear-gradient(115deg, #fff 0 1px, transparent 1px 9px)',
             }}
           />
 
-          <header className="relative flex items-center justify-between">
-            <h1
-              id="helm-title"
-              className="text-title font-semibold text-heroInk"
-            >
-              House system
+          {/* Wraps at 320 px so the live badge drops below the title instead of
+              crowding it — "Бортовая сеть" needs the full line there. */}
+          <header className="relative flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+            <h1 id="helm-title" className="min-w-0 text-title font-semibold leading-snug text-heroInk">
+              {m.helm.title}
             </h1>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-2">
               <span className="flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-micro font-semibold text-heroInk">
-                <span className="h-1.5 w-1.5 rounded-full bg-charge motion-safe:animate-breathe" />
-                Live · {connected} devices
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-charge motion-safe:animate-breathe" />
+                {m.helm.live(connected)}
               </span>
-              <ThemeToggle onHero />
+              <SettingsButton go={go} onHero />
             </div>
           </header>
 
@@ -105,74 +102,65 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
                 {t.soc}
                 <span className="text-2xl text-heroInk/60">%</span>
               </p>
-              <p className="mt-1.5 text-meta text-heroInk/75">
-                {t.remainingAh} Ah left ·{" "}
-                {runtimeEstimate(t.remainingAh, t.packV, t.loadW)}
+              <p className="mt-1.5 text-meta leading-snug text-heroInk/75">
+                {m.helm.ahLeft(String(t.remainingAh))} ·{' '}
+                {f.runtime(t.remainingAh, t.packV, t.loadW)}
               </p>
             </div>
 
             <div className="shrink-0 rounded-control bg-white/12 px-3 py-2 text-right">
               <p
                 className={cx(
-                  "font-mono text-readout font-semibold",
-                  charging ? "text-charge" : "text-heroInk",
+                  'font-mono text-readout font-semibold',
+                  charging ? 'text-charge' : 'text-heroInk',
                 )}
               >
-                {signed(packW, watts)} W
+                {f.wattsSigned(packW)}
               </p>
-              <p className="mt-0.5 font-mono text-legend text-heroInk/70">
-                {t.packV.toFixed(2)} V · {signed(t.packA, amps)} A
+              <p className="mt-0.5 font-mono text-legend normal-case text-heroInk/70">
+                {f.volts(t.packV)} · {f.ampsSigned(t.packA)}
               </p>
             </div>
           </div>
 
           {/* signature: the energy bus rail */}
           <div className="relative">
-            <BusRail
-              solarW={t.solarW}
-              batteryA={t.packA}
-              batteryW={packW}
-              loadW={t.loadW}
-            />
+            <BusRail solarW={t.solarW} batteryA={t.packA} batteryW={packW} loadW={t.loadW} />
           </div>
         </section>
 
         {/* ------------------------------------------------------------- health */}
         <button
           type="button"
-          onClick={() => go({ name: "health" })}
+          onClick={() => go({ name: 'health' })}
           className="panel flex w-full items-center gap-3 p-4 text-left transition duration-fast hover:shadow-lift active:scale-[.99] lg:col-span-2"
-          style={{ ["--i" as string]: 1 }}
+          style={{ ['--i' as string]: 1 }}
         >
           <span
             className={cx(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
               !badge.loaded
-                ? "bg-panel2 text-muted"
+                ? 'bg-panel2 text-muted'
                 : badge.danger
-                  ? "bg-alert/10 text-alert"
+                  ? 'bg-alert/10 text-alert'
                   : badge.total
-                    ? "bg-warn/10 text-warn"
-                    : "bg-charge/10 text-charge",
+                    ? 'bg-warn/10 text-warn'
+                    : 'bg-charge/10 text-charge',
             )}
           >
             <Icon name="health" />
           </span>
 
           <span className="min-w-0 flex-1">
-            <span className="block text-body font-semibold">Health check</span>
-            <span className="mt-0.5 block text-micro leading-snug text-muted">
-              {healthSummary(badge, badge.loaded)}
-            </span>
+            <span className="block text-body font-semibold">{m.helm.healthTitle}</span>
+            <span className="mt-0.5 block text-micro leading-snug text-muted">{healthSummary}</span>
           </span>
 
           {badge.loaded && badge.total > 0 && (
             <span
               className={cx(
-                "shrink-0 rounded-full px-2 py-0.5 font-mono text-meta font-semibold",
-                badge.danger
-                  ? "bg-alert/10 text-alert"
-                  : "bg-warn/10 text-warn",
+                'shrink-0 rounded-full px-2 py-0.5 font-mono text-meta font-semibold',
+                badge.danger ? 'bg-alert/10 text-alert' : 'bg-warn/10 text-warn',
               )}
             >
               {badge.total}
@@ -184,89 +172,77 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
         {/* -------------------------------------------------------------- chips */}
         <section
           className="grid grid-cols-2 gap-2.5 lg:col-span-2 lg:grid-cols-4"
-          style={{ ["--i" as string]: 2 }}
-          aria-label="System now"
+          style={{ ['--i' as string]: 2 }}
+          aria-label={m.helm.statsLabel}
         >
           <StatChip
             icon="sun"
             tone="solar"
-            value={`${watts(t.solarW)} W`}
-            label="Solar · MPPT bulk"
+            value={f.watts(t.solarW)}
+            label={m.helm.solarChip}
           />
           <StatChip
             icon="battery"
-            tone={charging ? "charge" : "warn"}
-            value={`${percent(t.soc)} · ${signed(t.packA, amps)} A`}
-            label={charging ? "Battery · charging" : "Battery · discharging"}
-            onClick={() => go({ name: "device", id: "wattcycle-314" })}
+            tone={charging ? 'charge' : 'warn'}
+            value={`${f.percent(t.soc)} · ${f.ampsSigned(t.packA)}`}
+            label={charging ? m.helm.batteryCharging : m.helm.batteryDischarging}
+            onClick={() => go({ name: 'device', id: 'wattcycle-314' })}
           />
           <StatChip
             icon="dcdc"
             tone="neutral"
             mono={false}
-            value="Engine off"
-            label="Alternator · DC-DC"
+            value={m.helm.engineOff}
+            label={m.helm.alternatorChip}
           />
-          <StatChip
-            icon="plug"
-            tone="accent"
-            value={`${watts(t.loadW)} W`}
-            label="Loads · now"
-          />
+          <StatChip icon="plug" tone="accent" value={f.watts(t.loadW)} label={m.helm.loadsChip} />
         </section>
 
         {/* ------------------------------------------------------- battery today */}
         <Panel className="p-4" index={3}>
           <PanelHeader
-            title="Battery power · today"
+            title={m.helm.batteryToday}
             action={
-              <Pill tone={charging ? "charge" : "warn"} dot={false}>
-                <span className="font-mono">{signed(packW, watts)} W</span>
+              <Pill tone={charging ? 'charge' : 'warn'} dot={false}>
+                <span className="font-mono">{f.wattsSigned(packW)}</span>
               </Pill>
             }
           />
 
-          <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 font-mono text-meta">
+          <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-meta">
             <Icon name="bolt" size={13} className="text-charge" />
-            <span className="font-semibold text-charge">
-              {kwh(t.yieldWh)} kWh
-            </span>
-            <span className="text-muted">in</span>
+            <span className="font-mono font-semibold text-charge">{f.kwh(t.yieldWh)}</span>
+            <span className="text-muted">{m.helm.energyIn}</span>
             <span className="mx-0.5 text-faint">−</span>
-            <span className="font-semibold text-warn">
-              {kwh(t.consumedWh)} kWh
-            </span>
-            <span className="text-muted">out</span>
+            <span className="font-mono font-semibold text-warn">{f.kwh(t.consumedWh)}</span>
+            <span className="text-muted">{m.helm.energyOut}</span>
             <span className="mx-0.5 text-faint">=</span>
-            <span className="font-semibold">
-              {kwh(t.yieldWh - t.consumedWh)} kWh
-            </span>
+            <span className="font-mono font-semibold">{f.kwh(t.yieldWh - t.consumedWh)}</span>
           </p>
 
           <div className="mt-3">
             <NetChart
               data={NET_HOURS}
-              summary={`Net battery power over 24 hours. ${kwh(t.yieldWh)} kilowatt-hours in, ${kwh(t.consumedWh)} out.`}
+              unit={m.units.W}
+              summary={m.a11y.netChartSummary(f.kwh(t.yieldWh), f.kwh(t.consumedWh))}
             />
           </div>
         </Panel>
 
         {/* ---------------------------------------------------------- consumers */}
         <Panel className="p-4" index={4}>
-          <PanelHeader
-            title="Top consumers"
-            hint="Measured at the shunt, last 24 h"
-          />
+          <PanelHeader title={m.helm.consumersTitle} hint={m.helm.consumersHint} />
           <ul className="mt-1 divide-y divide-line">
             {TOP_CONSUMERS.map((c, i) => {
               const share = Math.round((c.wh / consumerTotal) * 100);
+              const copy = m.helm.consumers[c.id];
               return (
                 <li key={c.id} className="flex items-center gap-3 py-3">
                   <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-panel2 text-muted">
                     <Icon name={CONSUMER_ICON[c.id]} />
                     <span
                       className={cx(
-                        "absolute -bottom-1 -left-1 flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white",
+                        'absolute -bottom-1 -left-1 flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-white',
                         RANK_TONE[i],
                       )}
                       aria-hidden
@@ -276,26 +252,25 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
                   </span>
 
                   <span className="min-w-0 flex-1">
+                    {/* Long device names wrap onto a second line rather than
+                        being cut — the name is the point of the row. */}
                     <span className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-body font-semibold">
-                        {c.name}
+                      <span className="min-w-0 text-body font-semibold leading-snug">
+                        {copy.name}
                       </span>
                       <span className="shrink-0 font-mono text-meta font-semibold">
-                        {kwh(c.wh)} kWh
+                        {f.kwh(c.wh)}
                       </span>
                     </span>
                     <span className="mt-1.5 flex items-center gap-2">
                       <span className="h-1 flex-1 overflow-hidden rounded-full bg-panel2">
                         <span
-                          className={cx(
-                            "block h-full rounded-full",
-                            RANK_TONE[i],
-                          )}
+                          className={cx('block h-full rounded-full', RANK_TONE[i])}
                           style={{ width: `${share}%` }}
                         />
                       </span>
-                      <span className="w-20 shrink-0 text-right text-micro text-muted">
-                        {share}% of total
+                      <span className="shrink-0 text-right text-micro text-muted">
+                        {m.helm.consumerShare(share)}
                       </span>
                     </span>
                   </span>
@@ -308,18 +283,22 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
         {/* -------------------------------------------------------- solar today */}
         <Panel className="p-4" index={5}>
           <PanelHeader
-            title="Solar · today"
+            title={m.helm.solarTitle}
             action={
-              <span className="font-mono text-micro text-muted">
-                {kwh(t.yieldWh)} kWh · peak 13:00
+              <span className="text-micro text-muted">
+                {m.helm.solarPeak(f.kwh(t.yieldWh))}
               </span>
             }
           />
           <div className="mt-3">
             <HourBars
               data={SOLAR_HOURS}
+              unit={m.units.W}
               nowIdx={nowHour}
-              summary={`Hourly solar yield. Peak ${Math.max(...SOLAR_HOURS)} watts around midday, ${kwh(t.yieldWh)} kilowatt-hours today.`}
+              summary={m.a11y.solarChartSummary(
+                `${Math.max(...SOLAR_HOURS)} ${m.units.W}`,
+                f.kwh(t.yieldWh),
+              )}
             />
           </div>
         </Panel>
@@ -347,33 +326,41 @@ function StatChip({
   const body = (
     <>
       <GlyphTile name={icon} tone={tone} />
+      {/*
+       * Values stay on one line (they are short and numeric); the sublabel is
+       * allowed two lines, because "Генератор · DC-DC" does not fit on one at
+       * 320 px and truncating it would hide which device the chip is about.
+       */}
       <span className="min-w-0">
+        {/*
+         * Measured values are short and stay on one line; a prose value such as
+         * "Двигатель заглушен" is 19 characters and must wrap rather than be
+         * cut to "Двигатель з…", which tells the user nothing.
+         */}
+        {/*
+         * Two lines maximum, never an ellipsis: a composite readout like
+         * "78% · +7,5 А" does not fit on one line at 320 px, and "78% · +…"
+         * hides the number the chip exists to show.
+         */}
         <span
-          className={cx(
-            "block truncate text-body font-semibold",
-            mono && "font-mono",
-          )}
+          className={cx('block line-clamp-2 text-body font-semibold leading-snug', mono && 'font-mono')}
         >
           {value}
         </span>
-        <span className="mt-0.5 block truncate text-micro text-muted">
+        <span className="mt-0.5 block text-micro leading-snug text-muted line-clamp-2">
           {label}
         </span>
       </span>
     </>
   );
 
-  const className =
-    "panel flex w-full items-center gap-3 px-3.5 py-3 text-left";
+  const className = 'panel flex w-full items-center gap-3 px-3.5 py-3 text-left';
 
   return onClick ? (
     <button
       type="button"
       onClick={onClick}
-      className={cx(
-        className,
-        "transition duration-fast hover:shadow-lift active:scale-[.98]",
-      )}
+      className={cx(className, 'transition duration-fast hover:shadow-lift active:scale-[.98]')}
     >
       {body}
     </button>

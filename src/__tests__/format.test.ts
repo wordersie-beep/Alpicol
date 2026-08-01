@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  amps,
-  cellVolts,
-  kwh,
-  percent,
-  runtimeEstimate,
-  signalLabel,
-  signalLevel,
-  signed,
-  volts,
-  watts,
-} from '../lib/format';
+import { amps, cellVolts, kwh, percent, signalLevel, signed, volts, watts } from '../lib/format';
 
 describe('format', () => {
   it('shows amps at the precision that matters', () => {
@@ -38,18 +27,10 @@ describe('format', () => {
     expect(percent(78.4)).toBe('78%');
   });
 
-  it('describes signal strength in words, not just dBm', () => {
+  it('buckets signal strength', () => {
     expect(signalLevel(-58)).toBe(3);
     expect(signalLevel(-71)).toBe(2);
     expect(signalLevel(-80)).toBe(1);
     expect(signalLevel(-99)).toBe(0);
-    expect(signalLabel(-58)).toBe('Strong signal');
-    expect(signalLabel(-99)).toBe('Very weak signal');
-  });
-
-  it('estimates runtime in units a person would use', () => {
-    expect(runtimeEstimate(245, 13.3, 51)).toBe('est. 3 days left');
-    expect(runtimeEstimate(50, 13.3, 40)).toBe('est. 17 h left');
-    expect(runtimeEstimate(245, 13.3, 0)).toBe('no measurable draw');
   });
 });

@@ -10,8 +10,7 @@
 import { useMemo, useState } from 'react';
 import type { AuditFinding, Severity } from '../../core/profiles';
 import { auditSettings } from '../../core/profiles';
-import { BATTERY_TYPE_LABEL } from '../../core/protocols/renogy';
-import { specOf, type SettingId } from '../../core/settings';
+import type { SettingId } from '../../core/settings';
 import type { Route } from '../app/router';
 import { Sheet } from '../components/ui/Sheet';
 import { useToast } from '../components/ui/Toast';
@@ -25,34 +24,34 @@ import {
   cx,
   type Tone,
 } from '../components/ui/primitives';
+import { useFormat, type Formatter } from '../i18n/format';
+import type { Messages } from '../i18n/en';
 import type { FleetDevice } from '../state/fleet';
 import { useFleetHealth, type DeviceHealth } from '../state/health';
 import { commitSetting, getDeviceSettings, loadSettings } from '../state/settingsStore';
-import { ThemeToggle } from './parts/ThemeToggle';
+import { SettingsButton } from './parts/SettingsButton';
 
 /** Class names are written out in full — Tailwind cannot see interpolated ones. */
-const SEVERITY: Record<Severity, { tone: Tone; dot: string; text: string; label: string }> = {
-  danger: {
-    tone: 'alert',
-    dot: 'bg-alert',
-    text: 'text-alert',
-    label: 'Outside safe limits for this chemistry',
-  },
-  warn: { tone: 'warn', dot: 'bg-warn', text: 'text-warn', label: 'Differs from recommended' },
-  info: { tone: 'neutral', dot: 'bg-faint', text: 'text-muted', label: 'Could not be read' },
+const SEVERITY: Record<Severity, { tone: Tone; dot: string; text: string }> = {
+  danger: { tone: 'alert', dot: 'bg-alert', text: 'text-alert' },
+  warn: { tone: 'warn', dot: 'bg-warn', text: 'text-warn' },
+  info: { tone: 'neutral', dot: 'bg-faint', text: 'text-muted' },
 };
 
-const fmtValue = (id: SettingId, v: number): string => {
-  if (id === 'batt_type') return BATTERY_TYPE_LABEL[v] ?? String(v);
-  const spec = specOf(id);
-  return `${v.toFixed(spec.decimals)}${spec.unit ? ` ${spec.unit}` : ''}`;
-};
+/** Battery type is a code, not a measurement — it reads as a word. */
+const settingValue = (f: Formatter, m: Messages, id: SettingId, v: number): string =>
+  id === 'batt_type' ? (m.batteryTypes[v] ?? String(v)) : f.setting(id, v);
 
 type WizardResult = { id: SettingId; ok: boolean; error?: string };
 
 export default function Health({ go }: { go: (r: Route) => void }) {
   const fleet = useFleetHealth();
   const toast = useToast();
+  const f = useFormat();
+  const m = f.m;
+  const label = (id: SettingId) => m.settingLabels[id];
+  const value = (id: SettingId, v: number) => settingValue(f, m, id, v);
+  const profileName = (device: FleetDevice) => m.profiles[device.profile!.id].name;
 
   const [busy, setBusy] = useState<string | null>(null);
   const [wizard, setWizard] = useState<{ device: FleetDevice; findings: AuditFinding[] } | null>(
@@ -69,8 +68,8 @@ export default function Health({ go }: { go: (r: Route) => void }) {
     const result = await commitSetting(device, finding.id, finding.recommended);
     toast.show(
       result.ok
-        ? `${specOf(finding.id).label} set to ${fmtValue(finding.id, result.readBack!)} — read back OK`
-        : `${specOf(finding.id).label}: ${result.error ?? 'write failed'}`,
+        ? m.health.fixOk(label(finding.id), value(finding.id, result.readBack!))
+        : m.health.fixFailed(label(finding.id), result.error ?? m.health.writeFailedShort),
       result.ok ? 'ok' : 'error',
     );
     setBusy(null);
@@ -104,8 +103,8 @@ export default function Health({ go }: { go: (r: Route) => void }) {
     const failed = results.filter((r) => !r.ok);
     toast.show(
       failed.length === 0
-        ? `${device.name} now matches ${device.profile!.name}`
-        : `${failed.length} setting(s) could not be written`,
+        ? m.health.wizardOk(device.name, profileName(device))
+        : m.health.wizardPartial(failed.length),
       failed.length === 0 ? 'ok' : 'error',
     );
     setBusy(null);
@@ -118,29 +117,34 @@ export default function Health({ go }: { go: (r: Route) => void }) {
 
   return (
     <div className="stagger mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl">
-      <header className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="legend">Settings audit</p>
-          <h1 className="mt-1 text-screen font-semibold">Health check</h1>
-          <p className="mt-1 text-micro text-muted">
-            Live device settings compared with VoltHelm's curated profiles
-          </p>
+      {/*
+       * Title row carries only the gear; the status badge sits on its own line
+       * under the subtitle. Sharing a line with "Замечаний: 5" squeezed the
+       * subtitle into a two-word column at 390 px.
+       */}
+      <header>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="legend">{m.health.eyebrow}</p>
+            <h1 className="mt-1 text-screen font-semibold">{m.health.title}</h1>
+          </div>
+          <SettingsButton go={go} />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <ThemeToggle />
-          {loaded && (
+        <p className="mt-1.5 text-micro leading-snug text-muted">{m.health.subtitle}</p>
+        {loaded && (
+          <div className="mt-2.5">
             <Pill tone={total === 0 ? 'charge' : danger ? 'alert' : 'warn'}>
-              {total === 0 ? 'All good' : `${total} to fix`}
+              {total === 0 ? m.health.allGood : m.health.toFix(total)}
             </Pill>
-          )}
-        </div>
+          </div>
+        )}
       </header>
 
       {!loaded ? (
         <div className="mt-4 space-y-3" aria-busy>
           <Skeleton className="h-32 rounded-panel" />
           <Skeleton className="h-56 rounded-panel" />
-          <span className="sr-only">Reading settings from your devices</span>
+          <span className="sr-only">{m.health.loading}</span>
         </div>
       ) : (
         fleet.map((health, i) => (
@@ -160,9 +164,7 @@ export default function Health({ go }: { go: (r: Route) => void }) {
       )}
 
       <p className="mt-3 px-1 text-legend normal-case leading-relaxed text-muted">
-        Every fix runs the full safety pipeline: snapshot the current settings, validate the change,
-        write it, then read it back to confirm. Any change can be rolled back from the device's
-        settings screen.
+        {m.health.footer}
       </p>
 
       {/* -------------------------------------------------------- apply wizard */}
@@ -170,45 +172,45 @@ export default function Health({ go }: { go: (r: Route) => void }) {
         open={wizard !== null}
         onClose={closeWizard}
         dismissable={busy === null}
-        title={wizard ? `Apply “${wizard.device.profile!.name}”?` : ''}
+        title={wizard ? m.health.wizardTitle(profileName(wizard.device)) : ''}
         description={
-          wizard
-            ? `${wizard.findings.length} setting${wizard.findings.length > 1 ? 's' : ''} on ${wizard.device.name} will change. A full backup is taken before each write.`
-            : undefined
+          wizard ? m.health.wizardBody(wizard.findings.length, wizard.device.name) : undefined
         }
         footer={
           wizard &&
           (progress === null ? (
             <div className="grid grid-cols-2 gap-2">
               <Button variant="secondary" onClick={closeWizard}>
-                Cancel
+                {m.common.cancel}
               </Button>
               <Button data-autofocus onClick={() => void applyProfile()}>
-                Write {wizard.findings.length} settings
+                {m.health.wizardConfirm(wizard.findings.length)}
               </Button>
             </div>
           ) : (
             <Button block busy={busy !== null} data-autofocus onClick={closeWizard}>
-              {busy ? 'Writing…' : 'Done'}
+              {busy ? m.common.writing : m.common.done}
             </Button>
           ))
         }
       >
         {wizard && (
           <ul className="max-h-60 space-y-1.5 overflow-auto rounded-control bg-panel2 p-3">
-            {wizard.findings.map((f) => {
-              const done = progress?.find((r) => r.id === f.id);
+            {wizard.findings.map((finding) => {
+              const done = progress?.find((r) => r.id === finding.id);
               return (
-                <li key={f.id} className="flex items-start justify-between gap-3 text-meta">
-                  <span className="min-w-0 flex-1">{specOf(f.id).label}</span>
-                  <span className="shrink-0 whitespace-nowrap font-mono text-micro">
-                    {f.current !== undefined && (
-                      <span className="text-alert">{fmtValue(f.id, f.current)}</span>
+                <li key={finding.id} className="text-meta leading-snug">
+                  <span className="block font-medium">{label(finding.id)}</span>
+                  <span className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-micro">
+                    {finding.current !== undefined && (
+                      <span className="text-alert">{value(finding.id, finding.current)}</span>
                     )}
-                    <span className="mx-1 text-muted">→</span>
-                    <span className="text-charge">{fmtValue(f.id, f.recommended)}</span>
+                    <span className="text-muted">→</span>
+                    <span className="text-charge">
+                      {value(finding.id, finding.recommended)}
+                    </span>
                     {done && (
-                      <span className={cx('ml-2 font-bold', done.ok ? 'text-charge' : 'text-alert')}>
+                      <span className={cx('font-bold', done.ok ? 'text-charge' : 'text-alert')}>
                         {done.ok ? '✓' : '✕'}
                       </span>
                     )}
@@ -239,7 +241,12 @@ function DeviceFindings({
   onOpenDevice: () => void;
 }) {
   const { device, findings, badge } = health;
+  const fx = useFormat();
+  const m = fx.m;
   const fixable = useMemo(() => findings.filter((f) => f.fixable), [findings]);
+  const profile = m.profiles[device.profile!.id];
+  const label = (id: SettingId) => m.settingLabels[id];
+  const value = (id: SettingId, v: number) => settingValue(fx, m, id, v);
 
   return (
     <Panel className="mt-3 p-4" index={index}>
@@ -254,7 +261,7 @@ function DeviceFindings({
             <Icon name="chevron" size={14} className="text-faint" />
           </button>
           <p className="mt-0.5 text-micro leading-snug text-muted">
-            {device.model} · measured against {device.profile!.name}
+            {m.health.measuredAgainst(m.devices.models[device.id], profile.name)}
           </p>
         </div>
 
@@ -262,17 +269,17 @@ function DeviceFindings({
           {badge.total === 0 ? (
             <Pill tone="charge" dot={false}>
               <Icon name="check" size={12} />
-              Matches
+              {m.health.matches}
             </Pill>
           ) : (
-            <Pill tone={badge.danger ? 'alert' : 'warn'}>{badge.total} to fix</Pill>
+            <Pill tone={badge.danger ? 'alert' : 'warn'}>{m.health.toFix(badge.total)}</Pill>
           )}
         </span>
       </div>
 
       {findings.length === 0 ? (
-        device.profile!.notes && (
-          <p className="mt-3 text-micro leading-relaxed text-muted">{device.profile!.notes}</p>
+        profile.notes && (
+          <p className="mt-3 text-micro leading-relaxed text-muted">{profile.notes}</p>
         )
       ) : (
         <>
@@ -287,11 +294,13 @@ function DeviceFindings({
                       aria-hidden
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="text-meta font-semibold">{specOf(f.id).label}</p>
+                      <p className="text-meta font-semibold leading-snug">{label(f.id)}</p>
                       {/* The coloured dot already says "differs"; only spell it
                           out when the severity carries extra meaning. */}
                       {f.severity !== 'warn' && (
-                        <p className={cx('legend mt-0.5 normal-case', sev.text)}>{sev.label}</p>
+                        <p className={cx('legend mt-0.5 normal-case leading-snug', sev.text)}>
+                          {m.health.severity[f.severity]}
+                        </p>
                       )}
                     </div>
 
@@ -302,28 +311,35 @@ function DeviceFindings({
                         busy={busy === `${device.id}:${f.id}`}
                         onClick={() => void onFix(device, f)}
                       >
-                        Fix
+                        {m.health.fix}
                       </Button>
                     )}
                   </div>
 
-                  <p className="mt-1.5 pl-[18px] font-mono text-meta">
+                  {/* flex-wrap: "Герметичная (AGM) → Пользовательский" does not
+                      fit on one line at 320 px and must not be clipped. */}
+                  <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 pl-[18px] font-mono text-meta">
                     {f.current !== undefined ? (
                       <>
-                        <span className="text-alert">{fmtValue(f.id, f.current)}</span>
-                        <span className="mx-1.5 text-muted">→</span>
-                        <span className="text-charge">{fmtValue(f.id, f.recommended)}</span>
+                        <span className="text-alert">{value(f.id, f.current)}</span>
+                        <span className="text-muted">→</span>
+                        <span className="text-charge">{value(f.id, f.recommended)}</span>
                       </>
                     ) : (
                       <span className="text-muted">
-                        recommended: {fmtValue(f.id, f.recommended)}
+                        {m.health.recommended(value(f.id, f.recommended))}
                       </span>
                     )}
                   </p>
 
-                  {f.risk && (
+                  {/*
+                   * The risk text comes from the catalogue keyed by setting id.
+                   * `core` still carries an English copy for non-UI callers, but
+                   * rendering that here left half the screen untranslated.
+                   */}
+                  {m.settingRisks[f.id] && (
                     <p className="mt-1.5 pl-[18px] text-micro leading-relaxed text-muted">
-                      {f.risk}
+                      {m.settingRisks[f.id]}
                     </p>
                   )}
                 </li>
@@ -334,16 +350,16 @@ function DeviceFindings({
           {fixable.length > 0 && (
             <Button
               block
-              className="mt-3"
+              className="mt-3 h-auto min-h-[2.5rem] whitespace-normal py-2 leading-snug"
               disabled={busy !== null}
               onClick={() => onApplyProfile(device, fixable)}
             >
-              Apply recommended profile
+              {m.health.applyProfile}
             </Button>
           )}
 
-          {device.profile!.notes && (
-            <p className="mt-2.5 text-micro leading-relaxed text-muted">{device.profile!.notes}</p>
+          {profile.notes && (
+            <p className="mt-2.5 text-micro leading-relaxed text-muted">{profile.notes}</p>
           )}
         </>
       )}
@@ -353,11 +369,12 @@ function DeviceFindings({
 
 /** Rendered when the fleet has nothing auditable — kept for completeness. */
 export function NoAuditableDevices({ onScan }: { onScan: () => void }) {
+  const m = useFormat().m;
   return (
     <EmptyState
-      title="Nothing to check yet"
-      body="Add a BMS or a charge controller and VoltHelm will compare its settings with a recommended profile."
-      action={<Button onClick={onScan}>Scan for devices</Button>}
+      title={m.health.emptyTitle}
+      body={m.health.emptyBody}
+      action={<Button onClick={onScan}>{m.health.emptyCta}</Button>}
     />
   );
 }

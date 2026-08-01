@@ -7,6 +7,7 @@
  * unmount (the old per-screen `setTimeout` refs leaked).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMessages } from '../../i18n';
 import { useOverlayOpen } from './overlay';
 import { Icon, cx } from './primitives';
 
@@ -39,6 +40,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   // A bottom sheet occupies the bottom of the screen; a write confirmation
   // must not land on top of the dialog that produced it.
   const overlayOpen = useOverlayOpen();
+  const m = useMessages();
 
   useEffect(
     () => () => {
@@ -71,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             : 'bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)]',
         )}
         role="region"
-        aria-label="Notifications"
+        aria-label={m.a11y.notifications}
       >
         {items.map((t) => (
           <div

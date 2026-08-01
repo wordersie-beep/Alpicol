@@ -1,4 +1,10 @@
-/** Readout formatting. One place, so a volt looks the same on every screen. */
+/**
+ * Canonical numeric formatting — locale-free on purpose.
+ *
+ * These decide *precision*, which is a domain decision and identical in every
+ * language. Presentation that does vary — the decimal separator, unit symbols,
+ * words like "3 days left" — lives in `src/i18n/format.ts`, which wraps these.
+ */
 
 /** Volts — always 2 decimals; pack voltage is read at a glance. */
 export const volts = (n: number): string => n.toFixed(2);
@@ -19,34 +25,12 @@ export const kwh = (wh: number): string => (wh / 1000).toFixed(2);
 export const signed = (n: number, fmt: (v: number) => string, threshold = 0.05): string =>
   `${n > threshold ? '+' : ''}${fmt(n)}`;
 
-export const celsius = (n: number, decimals = 1): string => `${n.toFixed(decimals)} °C`;
-
 export const percent = (n: number): string => `${Math.round(n)}%`;
 
-/** dBm → a word, because −71 dBm means nothing to most people. */
-export function signalLabel(rssi: number): string {
-  if (rssi > -60) return 'Strong signal';
-  if (rssi > -72) return 'Good signal';
-  if (rssi > -85) return 'Weak signal';
-  return 'Very weak signal';
-}
-
+/** dBm → one of four strength buckets; the words themselves are translated. */
 export function signalLevel(rssi: number): 0 | 1 | 2 | 3 {
   if (rssi > -60) return 3;
   if (rssi > -72) return 2;
   if (rssi > -85) return 1;
   return 0;
-}
-
-/** "14:32" — locale-aware, no seconds. */
-export const clockTime = (ts: number): string =>
-  new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-/** Rough runtime estimate in plain words. */
-export function runtimeEstimate(remainingAh: number, packV: number, loadW: number): string {
-  if (loadW <= 1) return 'no measurable draw';
-  const hours = (remainingAh * packV) / loadW;
-  if (hours >= 48) return `est. ${Math.round(hours / 24)} days left`;
-  if (hours >= 24) return 'est. 1 day left';
-  return `est. ${Math.round(hours)} h left`;
 }

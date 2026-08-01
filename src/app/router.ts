@@ -15,7 +15,8 @@ export type Route =
   | { name: 'device'; id: string }
   | { name: 'settings'; id: string }
   | { name: 'health' }
-  | { name: 'scan' };
+  | { name: 'scan' }
+  | { name: 'preferences' };
 
 export const HOME: Route = { name: 'helm' };
 
@@ -34,6 +35,8 @@ export function toHash(route: Route): string {
       return '#/health';
     case 'scan':
       return '#/scan';
+    case 'preferences':
+      return '#/preferences';
   }
 }
 
@@ -62,7 +65,9 @@ export function parseHash(hash: string): Route {
       return { name: 'health' };
     case 'scan':
       return { name: 'scan' };
-    case 'settings': // legacy — no device in the URL, resolved by the caller
+    case 'preferences':
+      return { name: 'preferences' };
+    case 'settings': // legacy 0.9 device-settings link, resolved by the caller
       return { name: 'settings', id: '' };
     default:
       return HOME;

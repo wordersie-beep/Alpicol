@@ -62,16 +62,6 @@ export function useHealthBadge(): AuditBadge & { loaded: boolean } {
   }, [health]);
 }
 
-/** Plain-language summary for the helm card. */
-export function healthSummary(badge: AuditBadge, loaded: boolean): string {
-  if (!loaded) return 'Reading device settings…';
-  if (badge.total === 0) return 'Every setting matches its recommended profile';
-  if (badge.danger > 0) {
-    return `${badge.danger} setting${badge.danger > 1 ? 's are' : ' is'} outside safe limits for this chemistry`;
-  }
-  return `${badge.total} setting${badge.total > 1 ? 's differ' : ' differs'} from the recommended profile`;
-}
-
 /* -------------------------------------------------------------------------- */
 
 /**

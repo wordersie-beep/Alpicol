@@ -7,6 +7,7 @@
  * once, so no screen has to remember it.
  */
 import { useCallback, useEffect, useId, useRef, type ReactNode } from 'react';
+import { useMessages } from '../../i18n';
 import { pushOverlay } from './overlay';
 import { IconButton, Icon } from './primitives';
 
@@ -31,6 +32,7 @@ export function Sheet({
   footer?: ReactNode;
   dismissable?: boolean;
 }) {
+  const m = useMessages();
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<Element | null>(null);
   const titleId = useId();
@@ -120,7 +122,7 @@ export function Sheet({
             )}
           </div>
           {dismissable && (
-            <IconButton label="Close" onClick={onClose} className="-mr-1 -mt-1 h-8 w-8 shadow-none">
+            <IconButton label={m.common.close} onClick={onClose} className="-mr-1 -mt-1 h-8 w-8 shadow-none">
               <Icon name="close" size={16} />
             </IconButton>
           )}

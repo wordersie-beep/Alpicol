@@ -17,6 +17,7 @@ import {
   type IconName,
   type Tone,
 } from '../components/ui/primitives';
+import { useMessages } from '../i18n';
 import { FLEET, type DeviceKind } from '../state/fleet';
 import { resetScan, stopScan, useScanProgress } from '../state/health';
 
@@ -42,6 +43,7 @@ const BLIPS = [
 ];
 
 export default function Scanner({ go }: { go: (r: Route) => void }) {
+  const m = useMessages();
   const found = useScanProgress();
 
   useEffect(() => {
@@ -58,19 +60,13 @@ export default function Scanner({ go }: { go: (r: Route) => void }) {
         <p className="text-title font-bold tracking-tight">
           Volt<span className="text-accent">Helm</span>
         </p>
-        <h1 className="mt-3 text-[1.75rem] font-bold leading-tight tracking-tight">
-          Every battery.
-          <br />
-          One app.
+        {/* The tagline is two clauses in both languages; balance keeps the
+            line break from landing mid-phrase in Russian. */}
+        <h1 className="mt-3 text-balance text-[1.75rem] font-bold leading-tight tracking-tight">
+          {m.app.tagline}
         </h1>
-        <p
-          className="mt-2 text-meta text-muted"
-          role="status"
-          aria-live="polite"
-        >
-          {scanning
-            ? 'Scanning for Bluetooth energy devices nearby…'
-            : `${found} device${found === 1 ? '' : 's'} found nearby`}
+        <p className="mt-2 text-meta leading-snug text-muted" role="status" aria-live="polite">
+          {scanning ? m.scanner.scanning : m.scanner.found(found)}
         </p>
       </header>
 
@@ -103,12 +99,12 @@ export default function Scanner({ go }: { go: (r: Route) => void }) {
       </div>
 
       {/* -------------------------------------------------------- found list */}
-      <ul className="mt-6 space-y-2.5" aria-label="Devices found">
+      <ul className="mt-6 space-y-2.5" aria-label={m.scanner.foundListLabel}>
         {devices.map((d) => (
           <li key={d.id} className="panel flex animate-rise items-center gap-3 px-4 py-3">
             <GlyphTile name={KIND_ICON[d.kind]} tone={KIND_TONE[d.kind]} size={40} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-body font-semibold">{d.name}</p>
+              <p className="text-body font-semibold leading-snug">{d.name}</p>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <span className="font-mono text-legend text-faint">{d.protocolLabel}</span>
                 <TierChip tier={d.tier} />
@@ -121,7 +117,7 @@ export default function Scanner({ go }: { go: (r: Route) => void }) {
         {found === 0 && (
           <li className="flex items-center gap-3 rounded-panel border border-dashed border-line px-4 py-6 text-meta text-muted">
             <span className="h-2 w-2 shrink-0 rounded-full bg-accent motion-safe:animate-breathe" />
-            Listening for advertisements…
+            {m.scanner.listening}
           </li>
         )}
       </ul>
@@ -132,10 +128,9 @@ export default function Scanner({ go }: { go: (r: Route) => void }) {
           block
           disabled={found === 0}
           onClick={() => go({ name: 'helm' })}
+          className="h-auto min-h-[3rem] whitespace-normal py-2 leading-snug"
         >
-          {found === 0
-            ? 'Waiting for devices…'
-            : `Add ${found} device${found === 1 ? '' : 's'} to the helm`}
+          {found === 0 ? m.scanner.waiting : m.scanner.addAll(found)}
         </Button>
 
         {found > 0 && scanning && (
@@ -144,11 +139,13 @@ export default function Scanner({ go }: { go: (r: Route) => void }) {
             onClick={() => go({ name: 'helm' })}
             className="mt-3 w-full text-micro font-semibold text-muted"
           >
-            Skip for now
+            {m.scanner.skip}
           </button>
         )}
 
-        <p className="mt-3 text-center text-micro text-muted">Data never leaves this device</p>
+        <p className="mt-3 text-center text-micro leading-snug text-muted">
+          {m.scanner.privacy}
+        </p>
       </div>
     </div>
   );

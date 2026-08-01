@@ -11,6 +11,7 @@ import { TabBar } from './app/TabBar';
 import { toHash, useRoute, type Route } from './app/router';
 import { Skeleton } from './components/ui/primitives';
 import { ToastProvider } from './components/ui/Toast';
+import { useMessages } from './i18n';
 import { auditableDevices, deviceById, FLEET } from './state/fleet';
 import { useHealthBadge } from './state/health';
 import { loadAllSettings } from './state/settingsStore';
@@ -22,6 +23,7 @@ const Device = lazy(() => import('./screens/Device'));
 const DeviceSettings = lazy(() => import('./screens/DeviceSettings'));
 const Health = lazy(() => import('./screens/Health'));
 const Scanner = lazy(() => import('./screens/Scanner'));
+const Preferences = lazy(() => import('./screens/Preferences'));
 
 export default function App() {
   const { route, go } = useRoute();
@@ -75,10 +77,13 @@ function renderScreen(route: Route, go: (r: Route) => void) {
       return <Health go={go} />;
     case 'scan':
       return <Scanner go={go} />;
+    case 'preferences':
+      return <Preferences go={go} />;
   }
 }
 
 function ScreenSkeleton() {
+  const m = useMessages();
   return (
     <div className="mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl">
       <Skeleton className="h-[188px] rounded-hero" />
@@ -87,7 +92,7 @@ function ScreenSkeleton() {
         <Skeleton className="h-[68px] rounded-panel" />
       </div>
       <Skeleton className="mt-3 h-[210px] rounded-panel" />
-      <span className="sr-only">Loading screen</span>
+      <span className="sr-only">{m.a11y.loadingScreen}</span>
     </div>
   );
 }

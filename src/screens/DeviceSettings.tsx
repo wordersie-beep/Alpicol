@@ -33,24 +33,32 @@ import {
   Switch,
   cx,
 } from '../components/ui/primitives';
-import { clockTime } from '../lib/format';
+import { useMessages } from '../i18n';
+import { useFormat } from '../i18n/format';
 import { backupStore, deviceById, type FleetDevice } from '../state/fleet';
 import { commitSetting, loadSettings, rollbackDevice, useDeviceSettings } from '../state/settingsStore';
 
 type Mode = 'normal' | 'expert';
 
-const GROUPS: { id: SettingGroup; title: string; hint: string }[] = [
-  { id: 'charging', title: 'Charging', hint: 'Setpoints the charger targets' },
-  { id: 'protection', title: 'Protection', hint: 'Trip points — the BMS cuts power beyond these' },
-  { id: 'capacity', title: 'Capacity', hint: 'Used to calculate state of charge' },
-  { id: 'balance', title: 'Balancing', hint: 'How cells are top-balanced' },
-  { id: 'temperature', title: 'Temperature', hint: 'Thermal protection' },
-];
-
-const fmtValue = (id: SettingId, v: number): string => {
-  const spec = specOf(id);
-  return `${v.toFixed(spec.decimals)}${spec.unit ? ` ${spec.unit}` : ''}`;
+/**
+ * Decimals actually needed to show a bound exactly — a safe range reads
+ * "3.4–3.65", not "3.400–3.650". Capped at 3, which covers millivolts.
+ */
+const precisionOf = (value: number): number => {
+  for (let d = 0; d < 3; d++) {
+    if (Math.abs(value - Number(value.toFixed(d))) < 1e-9) return d;
+  }
+  return 3;
 };
+
+/** Display order; the titles and hints themselves are translated. */
+const GROUP_ORDER: SettingGroup[] = [
+  'charging',
+  'protection',
+  'capacity',
+  'balance',
+  'temperature',
+];
 
 export default function DeviceSettings({
   deviceId,
@@ -60,14 +68,17 @@ export default function DeviceSettings({
   go: (r: Route) => void;
 }) {
   const device = deviceById(deviceId);
+  const m = useMessages();
 
   if (!device?.settings) {
     return (
       <div className="mx-auto w-full max-w-md px-4 pb-safe pt-safe">
         <EmptyState
-          title="No settings available"
-          body="This device does not expose writable settings to VoltHelm."
-          action={<Button onClick={() => go({ name: 'devices' })}>Back to devices</Button>}
+          title={m.settings.noSettingsTitle}
+          body={m.settings.noSettingsBody}
+          action={
+            <Button onClick={() => go({ name: 'devices' })}>{m.device.notFoundCta}</Button>
+          }
         />
       </div>
     );
@@ -80,6 +91,10 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
   const settings = device.settings!;
   const state = useDeviceSettings(device.id);
   const toast = useToast();
+  const f = useFormat();
+  const m = f.m;
+  const fmtValue = (id: SettingId, v: number) => f.setting(id, v);
+  const labelOf = (id: SettingId) => m.settingLabels[id];
 
   const [mode, setMode] = useState<Mode>('normal');
   const [draft, setDraft] = useState<Partial<Record<SettingId, number>>>({});
@@ -127,7 +142,8 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
 
     const check = validateWrite(id, value, values, device.chemistry, device.cells);
     if (!check.ok) {
-      toast.show(check.issues[0].reason, 'error');
+      const issue = check.issues[0];
+      toast.show(m.validation[issue.code](issue.params), 'error');
       setDraft((d) => {
         const next = { ...d };
         delete next[id];
@@ -151,8 +167,8 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
     });
     toast.show(
       result.ok
-        ? `${specOf(id).label} set to ${fmtValue(id, result.readBack!)} — read back and saved`
-        : (result.error ?? 'Write failed'),
+        ? m.settings.writeOk(labelOf(id), fmtValue(id, result.readBack!))
+        : (result.error ?? m.settings.writeFailed),
       result.ok ? 'ok' : 'error',
     );
     setBusy(null);
@@ -162,10 +178,10 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
     setBusy('rollback');
     const result = await rollbackDevice(device);
     setDraft({});
-    if (!result) toast.show('No snapshot to roll back to', 'error');
+    if (!result) toast.show(m.settings.rollbackNone, 'error');
     else if (result.failed.length)
-      toast.show(`${result.failed.length} register(s) failed read-back`, 'error');
-    else toast.show(`Restored ${result.restored.length} setting(s) — read back OK`, 'ok');
+      toast.show(m.settings.rollbackFailed(result.failed.length), 'error');
+    else toast.show(m.settings.rollbackOk(result.restored.length), 'ok');
     setBusy(null);
   };
 
@@ -175,7 +191,10 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
     await settings.transport.exchange(jbdMosfetCommand(next.chg, next.dsg));
     setFets(next);
     toast.show(
-      `${which === 'chg' ? 'Charge' : 'Discharge'} FET turned ${next[which] ? 'on' : 'off'}`,
+      m.settings.fetToast(
+        which === 'chg' ? m.settings.chargeFet : m.settings.dischargeFet,
+        next[which],
+      ),
       'ok',
     );
     setBusy(null);
@@ -187,28 +206,32 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
   return (
     <div className="stagger mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl">
       <header className="flex items-center gap-3">
-        <IconButton label="Back to device" onClick={() => go({ name: 'device', id: device.id })}>
+        <IconButton label={m.settings.backLabel} onClick={() => go({ name: 'device', id: device.id })}>
           <Icon name="back" size={17} />
         </IconButton>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-title font-semibold">{device.name}</h1>
-          <p className="mt-0.5 truncate font-mono text-micro text-muted">
-            {device.protocolLabel} · {device.chemistry.toUpperCase()} · {device.cells}S
+          <h1 className="text-title font-semibold leading-snug">{device.name}</h1>
+          <p className="mt-0.5 font-mono text-micro text-muted">
+            {m.settings.subtitle(
+              device.protocolLabel,
+              device.chemistry.toUpperCase(),
+              device.cells,
+            )}
           </p>
         </div>
         <Pill tone="accent" dot={false}>
-          Settings
+          {m.settings.badge}
         </Pill>
       </header>
 
       <div className="mt-3" style={{ ['--i' as string]: 1 }}>
         <Segmented
-          label="Detail level"
+          label={m.settings.modeLabel}
           value={mode}
           onChange={setMode}
           options={[
-            { value: 'normal', label: 'Normal' },
-            { value: 'expert', label: 'Expert — all registers' },
+            { value: 'normal', label: m.settings.modeNormal },
+            { value: 'expert', label: m.settings.modeExpert },
           ]}
         />
       </div>
@@ -219,9 +242,9 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
           <Icon name="rollback" size={16} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-meta font-semibold">Backup before every write</p>
-          <p className="mt-0.5 text-micro text-muted">
-            {backup ? `Last snapshot at ${clockTime(backup.ts)}` : 'No writes yet this session'}
+          <p className="text-meta font-semibold leading-snug">{m.settings.backupTitle}</p>
+          <p className="mt-0.5 text-micro leading-snug text-muted">
+            {backup ? m.settings.backupLast(f.time(backup.ts)) : m.settings.backupNone}
           </p>
         </div>
         <Button
@@ -231,7 +254,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
           busy={busy === 'rollback'}
           onClick={() => void doRollback()}
         >
-          Roll back
+          {m.settings.rollback}
         </Button>
       </Panel>
 
@@ -243,26 +266,20 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
           role="note"
         >
           <Icon name="warning" size={16} className="mt-px shrink-0" />
-          <p>
-            This BMS still uses the factory Bluetooth password (123456). Change it in the vendor app
-            for now — VoltHelm will support password changes once the write registers are verified
-            on real hardware.
-          </p>
+          <p>{m.settings.passwordBanner}</p>
         </div>
       )}
 
       {/* ------------------------------------------------------ output control */}
       {hasMosfetControl && (
         <Panel className="mt-3 p-4" index={4}>
-          <p className="text-body font-semibold">Output control</p>
-          <p className="mt-0.5 text-micro text-muted">
-            Switches the BMS MOSFETs immediately (register 0xE1)
-          </p>
+          <p className="text-body font-semibold">{m.settings.outputTitle}</p>
+          <p className="mt-0.5 text-micro leading-snug text-muted">{m.settings.outputHint}</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {(
               [
-                ['chg', 'Charge FET', fets.chg],
-                ['dsg', 'Discharge FET', fets.dsg],
+                ['chg', m.settings.chargeFet, fets.chg],
+                ['dsg', m.settings.dischargeFet, fets.dsg],
               ] as const
             ).map(([key, label, on]) => (
               <div
@@ -272,16 +289,16 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                   on ? 'border-charge/35 bg-charge/10' : 'border-alert/35 bg-alert/10',
                 )}
               >
-                <div>
-                  <p className="text-meta font-semibold">{label}</p>
-                  <p className={cx('font-mono text-micro', on ? 'text-charge' : 'text-alert')}>
-                    {on ? 'ON' : 'OFF'}
+                <div className="min-w-0">
+                  <p className="text-meta font-semibold leading-snug">{label}</p>
+                  <p className={cx('text-micro font-semibold', on ? 'text-charge' : 'text-alert')}>
+                    {on ? m.common.on : m.common.off}
                   </p>
                 </div>
                 <Switch
                   checked={on}
                   disabled={busy !== null}
-                  label={`${label} — currently ${on ? 'on' : 'off'}`}
+                  label={m.settings.fetState(label, on)}
                   onChange={() => void toggleFet(key)}
                 />
               </div>
@@ -295,11 +312,11 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
         <div className="mt-3 space-y-3" aria-busy>
           <Skeleton className="h-40 rounded-panel" />
           <Skeleton className="h-40 rounded-panel" />
-          <span className="sr-only">Reading settings from {device.name}</span>
+          <span className="sr-only">{m.settings.loadingSettings(device.name)}</span>
         </div>
       ) : state.status === 'error' ? (
         <Panel className="mt-3 p-4" index={5}>
-          <p className="text-body font-semibold text-alert">Could not read settings</p>
+          <p className="text-body font-semibold text-alert">{m.settings.readErrorTitle}</p>
           <p className="mt-1 text-micro text-muted">{state.error}</p>
           <Button
             className="mt-3"
@@ -307,17 +324,18 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
             size="sm"
             onClick={() => void loadSettings(device.id, true)}
           >
-            Try again
+            {m.common.retry}
           </Button>
         </Panel>
       ) : (
-        GROUPS.map((group, gi) => {
-          const specs = visibleSpecs.filter((s) => s.group === group.id);
+        GROUP_ORDER.map((groupId, gi) => {
+          const specs = visibleSpecs.filter((s) => s.group === groupId);
           if (specs.length === 0) return null;
+          const group = m.settings.groups[groupId];
           return (
-            <Panel key={group.id} className="mt-3 p-4" index={5 + gi}>
+            <Panel key={groupId} className="mt-3 p-4" index={5 + gi}>
               <p className="text-body font-semibold">{group.title}</p>
-              <p className="mt-0.5 text-micro text-muted">{group.hint}</p>
+              <p className="mt-0.5 text-micro leading-snug text-muted">{group.hint}</p>
 
               <ul className="mt-2 divide-y divide-line">
                 {specs.map((spec) => {
@@ -333,17 +351,21 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
 
                   return (
                     <li key={spec.id} className="py-3">
-                      <p className="flex flex-wrap items-center gap-1.5 text-meta font-semibold">
-                        {spec.label}
+                      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-meta font-semibold leading-snug">
+                        {labelOf(spec.id)}
                         {spec.critical && (
-                          <span className="rounded bg-alert/10 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-alert">
-                            Critical
+                          <span className="shrink-0 rounded bg-alert/10 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-alert">
+                            {m.settings.critical}
                           </span>
                         )}
                       </p>
-                      <p className="mt-0.5 font-mono text-legend normal-case text-faint">
-                        {mode === 'expert' && register ? `${register} · ` : ''}
-                        safe {range.min}–{range.max} {spec.unit}
+                      <p className="mt-0.5 text-legend normal-case leading-snug text-faint">
+                        {mode === 'expert' && register ? `${m.settings.register(register)} · ` : ''}
+                        {m.settings.safeRange(
+                          f.num(range.min, precisionOf(range.min)),
+                          f.num(range.max, precisionOf(range.max)),
+                          f.unit(spec.unit),
+                        )}
                       </p>
 
                       {/* Value and the button that writes it live on one line —
@@ -351,15 +373,26 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                       <div className="mt-2 flex items-center gap-2">
                         <StepButton
                           direction={-1}
-                          label={`Decrease ${spec.label}`}
+                          label={m.settings.decrease(labelOf(spec.id))}
                           disabled={busy !== null || (shown ?? range.min) <= range.min}
                           onClick={() => step(spec.id, -1)}
                         />
 
+                        {/*
+                         * `group`, not `status`: a live region here would make a
+                         * screen reader announce the value on every stepper tap.
+                         * The steppers already name what they change.
+                         */}
                         <div
                           className="flex h-9 flex-1 items-center justify-center gap-1 rounded-well bg-panel2"
-                          role="status"
-                          aria-label={`${spec.label}: ${shown === undefined ? 'unknown' : fmtValue(spec.id, shown)}${dirty ? ', not written yet' : ''}`}
+                          role="group"
+                          aria-label={m.settings.valueLabel(
+                            labelOf(spec.id),
+                            shown === undefined
+                              ? m.settings.unknownValue
+                              : fmtValue(spec.id, shown),
+                            dirty,
+                          )}
                         >
                           <span
                             className={cx(
@@ -367,14 +400,16 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                               dirty && 'text-accent',
                             )}
                           >
-                            {shown === undefined ? '—' : shown.toFixed(spec.decimals)}
+                            {shown === undefined ? '—' : f.settingNumber(spec.id, shown)}
                           </span>
-                          {spec.unit && <span className="text-micro text-muted">{spec.unit}</span>}
+                          {spec.unit && (
+                            <span className="text-micro text-muted">{f.unit(spec.unit)}</span>
+                          )}
                         </div>
 
                         <StepButton
                           direction={1}
-                          label={`Increase ${spec.label}`}
+                          label={m.settings.increase(labelOf(spec.id))}
                           disabled={busy !== null || (shown ?? range.max) >= range.max}
                           onClick={() => step(spec.id, 1)}
                         />
@@ -384,15 +419,15 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                           disabled={!dirty || busy !== null}
                           busy={busy === spec.id}
                           onClick={() => requestWrite(spec.id)}
-                          className="h-9 min-w-[60px]"
+                          className="h-9 shrink-0"
                         >
-                          Write
+                          {m.settings.write}
                         </Button>
                       </div>
 
                       {dirty && (
-                        <p className="mt-1.5 text-legend normal-case text-accent">
-                          Not written yet — currently {fmtValue(spec.id, current!)}
+                        <p className="mt-1.5 text-legend normal-case leading-snug text-accent">
+                          {m.settings.notWritten(fmtValue(spec.id, current!))}
                         </p>
                       )}
                     </li>
@@ -405,9 +440,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
       )}
 
       <p className="mt-3 px-1 text-legend normal-case leading-relaxed text-muted">
-        Values are hard-limited to ranges that are safe for {device.chemistry.toUpperCase()}. Every
-        write takes an automatic snapshot, validates the change against the whole settings picture,
-        writes it, then reads it back to confirm. Roll back restores the last snapshot.
+        {m.settings.footer(device.chemistry.toUpperCase())}
       </p>
 
       {/* --------------------------------------------------- confirm critical */}
@@ -415,17 +448,13 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
         open={confirm !== null}
         onClose={() => setConfirm(null)}
         dismissable={busy === null}
-        title="Confirm critical change"
-        description={
-          confirm
-            ? `${specOf(confirm.id).label} controls battery protection. Check the new value before it is written.`
-            : undefined
-        }
+        title={m.settings.confirmTitle}
+        description={confirm ? m.settings.confirmBody(labelOf(confirm.id)) : undefined}
         footer={
           confirm && (
             <div className="grid grid-cols-2 gap-2">
               <Button variant="secondary" onClick={() => setConfirm(null)}>
-                Cancel
+                {m.common.cancel}
               </Button>
               <Button
                 variant="danger"
@@ -433,14 +462,14 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                 busy={busy === confirm.id}
                 onClick={() => void commit(confirm.id, confirm.value)}
               >
-                Write to device
+                {m.settings.confirmWrite}
               </Button>
             </div>
           )
         }
       >
         {confirm && (
-          <div className="flex items-center justify-center gap-3 rounded-control bg-panel2 py-3.5 font-mono text-title font-semibold">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-control bg-panel2 px-3 py-3.5 font-mono text-title font-semibold">
             <span className="text-muted line-through">
               {fmtValue(confirm.id, values[confirm.id]!)}
             </span>

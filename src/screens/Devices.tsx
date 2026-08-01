@@ -18,9 +18,10 @@ import {
   type IconName,
   type Tone,
 } from '../components/ui/primitives';
+import { useMessages } from '../i18n';
 import { FLEET, type DeviceKind, type FleetDevice } from '../state/fleet';
 import { useFleetHealth } from '../state/health';
-import { ThemeToggle } from './parts/ThemeToggle';
+import { SettingsButton } from './parts/SettingsButton';
 
 const KIND_ICON: Record<DeviceKind, IconName> = {
   battery: 'battery',
@@ -37,18 +38,19 @@ const KIND_TONE: Record<DeviceKind, Tone> = {
 };
 
 export default function Devices({ go }: { go: (r: Route) => void }) {
+  const m = useMessages();
   const health = useFleetHealth();
   const findingsFor = (d: FleetDevice) =>
     health.find((h) => h.device.id === d.id)?.badge.total ?? 0;
 
   return (
     <div className="stagger mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl">
-      <header className="flex items-center justify-between gap-3">
-        <div>
-          <p className="legend">Fleet</p>
-          <h1 className="mt-1 text-screen font-semibold">Devices</h1>
+      <header className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="legend">{m.devices.eyebrow}</p>
+          <h1 className="mt-1 text-screen font-semibold">{m.devices.title}</h1>
         </div>
-        <ThemeToggle />
+        <SettingsButton go={go} />
       </header>
 
       <ul className="mt-4 space-y-2.5">
@@ -65,14 +67,16 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
 
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className="truncate text-body font-semibold">{d.name}</span>
+                    <span className="min-w-0 text-body font-semibold leading-snug">{d.name}</span>
                     {findings > 0 && (
                       <span className="shrink-0 rounded-full bg-warn/10 px-1.5 font-mono text-legend font-bold text-warn">
                         {findings}
                       </span>
                     )}
                   </span>
-                  <span className="mt-0.5 block truncate text-micro text-muted">{d.model}</span>
+                  <span className="mt-0.5 block text-micro leading-snug text-muted">
+                    {m.devices.models[d.id]}
+                  </span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-legend text-faint">{d.protocolLabel}</span>
                     <TierChip tier={d.tier} />
@@ -83,7 +87,7 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
                   {d.connected ? (
                     <SignalBars rssi={d.rssi} />
                   ) : (
-                    <Pill tone="neutral">Offline</Pill>
+                    <Pill tone="neutral">{m.devices.offline}</Pill>
                   )}
                   <Icon name="chevron" size={16} className="text-faint" />
                 </span>
@@ -99,17 +103,15 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
             <Icon name="scan" size={17} />
           </span>
           <div className="min-w-0">
-            <p className="text-body font-semibold">Missing a device?</p>
-            <p className="mt-1 text-micro leading-relaxed text-muted">
-              VoltHelm finds BLE energy devices near you and identifies the protocol
-              automatically. Nothing is uploaded — all data stays on this device.
-            </p>
+            <p className="text-body font-semibold">{m.devices.missingTitle}</p>
+            <p className="mt-1 text-micro leading-relaxed text-muted">{m.devices.missingBody}</p>
             <button
               type="button"
               onClick={() => go({ name: 'scan' })}
-              className="mt-2.5 text-micro font-semibold text-accent"
+              className="mt-2.5 inline-flex items-center gap-1 text-micro font-semibold text-accent"
             >
-              Scan for devices →
+              {m.devices.missingCta}
+              <Icon name="chevron" size={13} />
             </button>
           </div>
         </div>

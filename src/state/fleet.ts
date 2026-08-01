@@ -30,17 +30,10 @@ export type DeviceKind = 'battery' | 'shunt' | 'solar' | 'dcdc';
 /** How much of the device VoltHelm can actually drive. */
 export type Tier = 1 | 2 | 3;
 
-export const TIER_LABEL: Record<Tier, string> = {
-  1: 'Full control',
-  2: 'Settings',
-  3: 'Read-only',
-};
-
 export interface FleetDevice {
   id: string;
+  /** Product name — a proper noun, identical in every language. */
   name: string;
-  /** Short model line shown under the name. */
-  model: string;
   kind: DeviceKind;
   /** Protocol driver id — must match the driver that actually talks to it. */
   protocol: string;
@@ -59,8 +52,11 @@ export interface FleetDevice {
   };
   /** Curated profile the health check measures this device against. */
   profile?: Profile;
-  /** Shown as a standing note on the device card (e.g. wiring advisories). */
-  advisory?: string;
+  /**
+   * Device carries a standing advisory (e.g. wiring gauge). The text itself is
+   * translated — it lives in the message catalogue under the profile id.
+   */
+  hasAdvisory?: boolean;
 }
 
 /**
@@ -76,7 +72,6 @@ export const FLEET: FleetDevice[] = [
   {
     id: 'wattcycle-314',
     name: 'WattCycle 314Ah',
-    model: 'LiFePO4 · 4S · 12 V',
     kind: 'battery',
     protocol: 'jbd',
     protocolLabel: 'JBD',
@@ -95,7 +90,6 @@ export const FLEET: FleetDevice[] = [
   {
     id: 'rover-40',
     name: 'Rover 40A MPPT',
-    model: 'Renogy BT · solar charger',
     kind: 'solar',
     protocol: 'renogy',
     protocolLabel: 'Renogy',
@@ -114,7 +108,6 @@ export const FLEET: FleetDevice[] = [
   {
     id: 'smartshunt-500',
     name: 'SmartShunt 500A',
-    model: 'Victron Instant Readout',
     kind: 'shunt',
     protocol: 'victron-adv',
     protocolLabel: 'Victron',
@@ -127,7 +120,6 @@ export const FLEET: FleetDevice[] = [
   {
     id: 'dcc50s',
     name: 'DCC50S DC-DC',
-    model: 'Renogy BT · alternator charger',
     kind: 'dcdc',
     protocol: 'renogy',
     protocolLabel: 'Renogy',
@@ -137,7 +129,7 @@ export const FLEET: FleetDevice[] = [
     rssi: -76,
     connected: false,
     profile: RENOGY_DCDC_ADVISORY,
-    advisory: RENOGY_DCDC_ADVISORY.notes,
+    hasAdvisory: true,
   },
 ];
 

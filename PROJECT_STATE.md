@@ -1,8 +1,9 @@
 # VoltHelm — Project State
 
-**Version:** 1.0.0 · **Date:** 2026-08-01
-Phases 0–4 complete + full audit/rebuild of the app layer. TDT write, JK write
-and JBD password change remain blocked pending hardware verification.
+**Version:** 1.1.0 · **Date:** 2026-08-01
+Phases 0–4 complete + full audit/rebuild of the app layer (1.0.0) + full RU/EN
+localisation (1.1.0). TDT write, JK write and JBD password change remain blocked
+pending hardware verification.
 
 ## Stack
 Capacitor 6 · React 18 · TypeScript (strict) · Tailwind 3.4 · Vite 5 · Vitest + jsdom +
@@ -21,6 +22,10 @@ CSP + cache headers configured).
   `bench-jbd.ts` / `bench-renogy.ts` (register banks speaking real frames).
 - `src/app/` — `router.ts` (typed hash router with params), `TabBar.tsx`,
   `ErrorBoundary.tsx`.
+- `src/i18n/` — `en.ts` (source of truth for the message shape), `ru.ts`,
+  `index.ts` (locale store, detection, persistence), `format.ts` (locale-bound
+  instrument formatting). Messages are a typed object of strings and functions;
+  `ru` is typed as `Messages`, so a missing translation is a compile error.
 - `src/design/tokens.css` — all colour/elevation/motion tokens, light + dark, as CSS
   custom properties in `R G B` form so Tailwind alpha modifiers work.
 - `src/state/` — `fleet.ts` (**the** device registry: one transport + adapter +
@@ -30,10 +35,12 @@ CSP + cache headers configured).
 - `src/components/` — `ui/` (Panel, Button, Pill, Segmented, Switch, Sheet, Toast,
   Skeleton, EmptyState, Icon set), `charts/` (NetChart, HourBars, Sparkline,
   CellBars, BusRail).
-- `src/screens/` — Helm, Devices, Device, DeviceSettings, Health, Scanner.
-- `core/__tests__/` 113 tests · `src/__tests__/` 52 tests — **165 total**.
-- `tools/` — `shots.mjs` (screens + states, both themes, reduced-motion assertion),
-  `verify.mjs` (48 functional checks), `render-icons.mjs`.
+- `src/screens/` — Helm, Devices, Device, DeviceSettings, Health, Scanner,
+  Preferences (language + appearance + about).
+- `core/__tests__/` 113 tests · `src/__tests__/` 71 tests — **184 total**.
+- `tools/` — `shots.mjs` (every screen and state, both languages, both themes,
+  reduced-motion assertion), `verify.mjs` (175 functional checks across both
+  languages), `render-icons.mjs`.
 
 ## Key decisions
 - One file per protocol behind `ProtocolDriver`; settings write behind
@@ -68,6 +75,16 @@ CSP + cache headers configured).
 - Design language is instrumentation, not dashboard decoration: silkscreen legends,
   monospace for every measured value, one signature element (the energy bus rail).
   The 0.5→0.6 decision to keep the hero data-only stands — no vehicle illustration.
+- **Localisation without a library.** Catalogues are typed objects, not key
+  lookups: completeness is enforced by `tsc`, plural rules live in the file of the
+  language that has them (Russian has three forms), and there is no runtime
+  resolution cost. Both catalogues ship in the entry chunk so switching is instant.
+- **Layout is built for the longer language.** Russian runs 30–60% longer than
+  English, so lists, chips and setting rows wrap rather than truncate, and
+  `verify.mjs` fails the build on clipped text or horizontal overflow at
+  320/390/768/1280 px in both languages.
+- Number formatting is locale-aware (comma in Russian) but *precision* is not —
+  how many decimals a volt deserves is a domain decision, identical everywhere.
 
 ## Protocol status
 | Protocol | Detect | Read | Write | Tests |
@@ -80,10 +97,16 @@ CSP + cache headers configured).
 | *registry* | `detectProtocol` reaches all five | — | — | 7 ✅ |
 
 ## Verified this release
-`npm run verify` — typecheck clean, 165/165 tests, production build.
-`npm run e2e` — 48/48 functional checks against the real build in Chromium.
-`npm run shots` — 28 screenshots, no console errors, reduced-motion assertion passes.
-Entry chunk 55 kB (18.8 kB gz), React vendor chunk 141 kB (45 kB gz), CSS 60 kB (21 kB gz).
+`npm run verify` — typecheck clean, 184/184 tests, production build.
+`npm run e2e` — 175/175 functional checks against the real build in Chromium,
+covering both languages: navigation, drill-in, read-only and offline devices,
+write + confirm + rollback, single fix, apply-profile wizard, keyboard focus
+trapping, language auto-detection, runtime language switching, theme persistence,
+and clipped-text/overflow checks at four viewport widths.
+`npm run shots` — 59 screenshots (both languages × both themes × every screen and
+interactive state), no console errors, reduced-motion assertion passes.
+Entry chunk 86 kB (31 kB gz — both message catalogues), React vendor chunk 141 kB
+(45 kB gz), CSS 61 kB (21 kB gz).
 
 ## Open tasks (next: Phase 5 — automations + kiosk)
 0. JK write support: verify 0x99 register writes read-back on real JK hardware, then
@@ -99,6 +122,9 @@ Entry chunk 55 kB (18.8 kB gz), React vendor chunk 141 kB (45 kB gz), CSS 60 kB 
 4. Phase 5: automations engine (`core/automations.ts`), card constructor, 3 templates,
    Android foreground service, kiosk mode with grid editor.
 5. Register domain volthelm.app.
+5a. Third language: add `src/i18n/<code>.ts` typed as `Messages`, add the code to
+   `LOCALES` and to `detectLocale()`. Nothing else changes — the type checker
+   lists every string that still needs translating.
 6. Later: SQLite history ring buffer + SQLite BackupStore, RevenueCat.
 
 ## Commands

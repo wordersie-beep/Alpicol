@@ -11,7 +11,7 @@
  * only loud element on the screen: everything around it is quiet by design.
  */
 import { memo } from 'react';
-import { amps, watts } from '../../lib/format';
+import { useFormat } from '../../i18n/format';
 
 interface Terminal {
   key: string;
@@ -32,19 +32,22 @@ export const BusRail = memo(function BusRail({
   batteryW: number;
   loadW: number;
 }) {
+  const f = useFormat();
+  const m = f.m;
   const charging = batteryW > 1;
 
-  // Labels stay one word wide — at 390 px "Battery charging" wrapped onto two
-  // lines and shoved the rail's centre column out of alignment.
+  // Labels stay one word wide in both languages — at 390 px a two-word label
+  // wrapped onto a second line and shoved the rail's centre column out of
+  // alignment, which is why they are nouns rather than sentences.
   const terminals: Terminal[] = [
-    { key: 'solar', label: 'Solar', value: `${watts(solarW)} W`, power: solarW },
+    { key: 'solar', label: m.busRail.solar, value: f.watts(solarW), power: solarW },
     {
       key: 'battery',
-      label: charging ? 'Charging' : 'Draw',
-      value: `${charging ? '+' : ''}${amps(batteryA)} A`,
+      label: charging ? m.busRail.charging : m.busRail.draw,
+      value: f.ampsSigned(batteryA),
       power: Math.abs(batteryW),
     },
-    { key: 'loads', label: 'Loads', value: `${watts(loadW)} W`, power: loadW },
+    { key: 'loads', label: m.busRail.loads, value: f.watts(loadW), power: loadW },
   ];
 
   // Flow speed tracks current: a trickle crawls, a hard charge visibly runs.
@@ -54,7 +57,12 @@ export const BusRail = memo(function BusRail({
     <div
       className="mt-4"
       role="group"
-      aria-label={`Power flow: solar ${watts(solarW)} watts in, battery ${charging ? 'charging' : 'discharging'} at ${amps(Math.abs(batteryA))} amps, loads drawing ${watts(loadW)} watts`}
+      aria-label={m.busRail.summary(
+        f.watts(solarW),
+        charging,
+        f.amps(Math.abs(batteryA)),
+        f.watts(loadW),
+      )}
     >
       <svg viewBox="0 0 300 34" className="w-full" aria-hidden>
         {/* engraved rail */}

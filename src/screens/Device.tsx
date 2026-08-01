@@ -21,7 +21,7 @@ import {
   TierChip,
   cx,
 } from '../components/ui/primitives';
-import { amps, celsius, signed, volts, watts } from '../lib/format';
+import { useFormat } from '../i18n/format';
 import { deviceById, type FleetDevice } from '../state/fleet';
 import { useDeviceHealth } from '../state/health';
 import { HISTORY_V, useTelemetry } from '../state/telemetry';
@@ -29,14 +29,18 @@ import { HISTORY_V, useTelemetry } from '../state/telemetry';
 export default function Device({ deviceId, go }: { deviceId: string; go: (r: Route) => void }) {
   const device = deviceById(deviceId);
   const t = useTelemetry();
+  const f = useFormat();
+  const m = f.m;
 
   if (!device) {
     return (
       <div className="mx-auto w-full max-w-md px-4 pb-safe pt-safe">
         <EmptyState
-          title="Device not found"
-          body="This device is no longer paired with VoltHelm."
-          action={<Button onClick={() => go({ name: 'devices' })}>Back to devices</Button>}
+          title={m.device.notFoundTitle}
+          body={m.device.notFoundBody}
+          action={
+            <Button onClick={() => go({ name: 'devices' })}>{m.device.notFoundCta}</Button>
+          }
         />
       </div>
     );
@@ -49,12 +53,12 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
   return (
     <div className="stagger mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl">
       <header className="flex items-center gap-3">
-        <IconButton label="Back to devices" onClick={() => go({ name: 'devices' })}>
+        <IconButton label={m.device.backLabel} onClick={() => go({ name: 'devices' })}>
           <Icon name="back" size={17} />
         </IconButton>
 
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-title font-semibold">{device.name}</h1>
+          <h1 className="text-title font-semibold leading-snug">{device.name}</h1>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-micro text-muted">
             <span className="font-mono">{device.protocolLabel}</span>
             <TierChip tier={device.tier} />
@@ -63,16 +67,14 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
         </div>
 
         <Pill tone={device.connected ? 'charge' : 'neutral'}>
-          {device.connected ? 'Connected' : 'Offline'}
+          {device.connected ? m.device.connected : m.device.offline}
         </Pill>
       </header>
 
       {!device.connected && (
         <Panel className="mt-3 flex items-start gap-2.5 p-3.5" index={1}>
           <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-warn" />
-          <p className="text-micro leading-relaxed text-muted">
-            Out of range or powered down. Values below are the last ones VoltHelm read.
-          </p>
+          <p className="text-micro leading-relaxed text-muted">{m.device.staleWarning}</p>
         </Panel>
       )}
 
@@ -86,12 +88,12 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
                   {t.soc}
                   <span className="text-xl text-muted">%</span>
                 </p>
-                <p className="mt-1.5 text-meta text-muted">
-                  {t.remainingAh} Ah remaining · {t.cycles} cycles
+                <p className="mt-1.5 text-meta leading-snug text-muted">
+                  {m.device.remaining(String(t.remainingAh), t.cycles)}
                 </p>
               </div>
               <Pill tone={charging ? 'charge' : 'warn'}>
-                {charging ? 'Charging' : 'Discharging'}
+                {charging ? m.device.charging : m.device.discharging}
               </Pill>
             </div>
 
@@ -101,7 +103,7 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
               aria-valuenow={t.soc}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label="State of charge"
+              aria-label={m.device.socLabel}
             >
               <div
                 className="h-full rounded-full bg-charge transition-[width] duration-slow"
@@ -111,32 +113,33 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
           </>
         ) : (
           <div>
-            <p className="legend">{device.model}</p>
+            <p className="legend">{m.devices.models[device.id]}</p>
             <p className="mt-2 font-mono text-readout font-semibold">
-              {device.kind === 'solar' ? `${watts(t.solarW)} W` : `${signed(t.packA, amps)} A`}
+              {device.kind === 'solar' ? f.watts(t.solarW) : f.ampsSigned(t.packA)}
             </p>
-            <p className="mt-1 text-meta text-muted">
-              {device.kind === 'solar' ? 'Solar input · MPPT bulk' : 'Measured at the shunt'}
+            <p className="mt-1 text-meta leading-snug text-muted">
+              {device.kind === 'solar' ? m.device.solarInput : m.device.shuntMeasured}
             </p>
           </div>
         )}
 
         <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3.5">
           {[
-            { k: 'Voltage', v: `${volts(t.packV)} V`, tone: '' },
+            { k: m.device.voltage, v: f.volts(t.packV), tone: '' },
             {
-              k: 'Current',
-              v: `${signed(t.packA, amps)} A`,
+              k: m.device.current,
+              v: f.ampsSigned(t.packA),
               tone: charging ? 'text-charge' : 'text-warn',
             },
             {
-              k: 'Power',
-              v: `${signed(packW, watts)} W`,
+              k: m.device.power,
+              v: f.wattsSigned(packW),
               tone: charging ? 'text-charge' : 'text-warn',
             },
           ].map((x) => (
-            <div key={x.k}>
-              <dt className="legend">{x.k}</dt>
+            <div key={x.k} className="min-w-0">
+              {/* Russian labels are longer; let them wrap rather than clip. */}
+              <dt className="legend leading-tight">{x.k}</dt>
               <dd className={cx('mt-1 font-mono text-title font-semibold', x.tone)}>{x.v}</dd>
             </div>
           ))}
@@ -147,8 +150,8 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
       {isBattery && (
         <Panel className="mt-3 p-4" index={3}>
           <PanelHeader
-            title="Cells"
-            hint="Bar length shows how far each cell sits from the lowest"
+            title={m.device.cellsTitle}
+            hint={m.device.cellsHint}
             action={<CellSpread cells={t.cells} />}
           />
           <div className="mt-3.5">
@@ -157,12 +160,12 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-micro text-muted">
             <span>
-              Cell sensor{' '}
-              <span className="font-mono font-semibold text-ink">{celsius(t.tempC)}</span>
+              {m.device.cellSensor}{' '}
+              <span className="font-mono font-semibold text-ink">{f.celsius(t.tempC)}</span>
             </span>
-            <span className="flex gap-2">
-              <Pill tone={t.chargeFet ? 'charge' : 'neutral'}>CHG FET</Pill>
-              <Pill tone={t.dischargeFet ? 'charge' : 'neutral'}>DSG FET</Pill>
+            <span className="flex flex-wrap gap-2">
+              <Pill tone={t.chargeFet ? 'charge' : 'neutral'}>{m.device.chgFet}</Pill>
+              <Pill tone={t.dischargeFet ? 'charge' : 'neutral'}>{m.device.dsgFet}</Pill>
             </span>
           </div>
         </Panel>
@@ -171,14 +174,16 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
       {/* ------------------------------------------------------------ history */}
       <Panel className="mt-3 p-4" index={4}>
         <PanelHeader
-          title="Voltage · 24 h"
-          action={<span className="font-mono text-micro text-muted">now {volts(t.packV)} V</span>}
+          title={m.device.historyTitle}
+          action={
+            <span className="text-micro text-muted">{m.device.historyNow(f.volts(t.packV))}</span>
+          }
         />
         <div className="mt-3">
           <Sparkline
             data={HISTORY_V}
-            unit="V"
-            summary={`Pack voltage over 24 hours, now ${volts(t.packV)} volts.`}
+            unit={m.units.V}
+            summary={m.a11y.voltageChartSummary(f.volts(t.packV))}
           />
         </div>
       </Panel>
@@ -190,6 +195,8 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
 
 function DeviceActions({ device, go }: { device: FleetDevice; go: (r: Route) => void }) {
   const health = useDeviceHealth(device);
+  const m = useFormat().m;
+  const advisory = device.hasAdvisory ? m.profiles[device.profile!.id]?.notes : undefined;
 
   return (
     <div className="mt-4 space-y-2.5" style={{ ['--i' as string]: 5 }}>
@@ -204,29 +211,27 @@ function DeviceActions({ device, go }: { device: FleetDevice; go: (r: Route) => 
           </span>
           <span className="min-w-0 flex-1 text-micro leading-snug">
             <span className="block font-semibold">
-              {health.findings.length} setting
-              {health.findings.length > 1 ? 's differ' : ' differs'} from the recommended profile
+              {m.device.findingsLink(health.findings.length)}
             </span>
-            <span className="text-muted">Review in Health check</span>
+            <span className="text-muted">{m.device.findingsLinkHint}</span>
           </span>
           <Icon name="chevron" size={15} className="shrink-0 text-faint" />
         </button>
       )}
 
-      {device.advisory && (
+      {advisory && (
         <p className="rounded-control bg-panel2 px-3.5 py-3 text-micro leading-relaxed text-muted">
-          {device.advisory}
+          {advisory}
         </p>
       )}
 
       {device.settings ? (
         <Button size="lg" block onClick={() => go({ name: 'settings', id: device.id })}>
-          Configure
+          {m.device.configure}
         </Button>
       ) : (
         <p className="rounded-control bg-panel2 px-3.5 py-3 text-micro leading-relaxed text-muted">
-          {device.protocolLabel} broadcasts read-only data, so VoltHelm shows its measurements but
-          cannot change its settings.
+          {m.device.readOnlyNote(device.protocolLabel)}
         </p>
       )}
     </div>

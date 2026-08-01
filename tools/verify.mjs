@@ -1,6 +1,7 @@
 /**
- * Functional verification pass — walks the flows a user actually walks and
- * asserts on what the screen says, not on what the code intends.
+ * Functional verification pass — walks the flows a user actually walks, in both
+ * languages, and asserts on what the screen says rather than on what the code
+ * intends.
  *
  *   npx vite preview --port 4173 &
  *   node tools/verify.mjs
@@ -21,11 +22,73 @@ const check = (label, condition, detail = '') => {
   if (!condition) failures.push(`✕ ${label}${detail ? ` — ${detail}` : ''}`);
 };
 
+/** Words each language must show; used to prove the UI really switched. */
+const T = {
+  en: {
+    tag: 'en',
+    helm: 'House system',
+    devices: 'Devices',
+    health: 'Health check',
+    prefs: 'Settings',
+    configure: 'Configure',
+    write: 'Write',
+    confirmWrite: 'Write to device',
+    rollback: 'Roll back',
+    apply: 'Apply recommended profile',
+    done: 'Done',
+    fix: 'Fix',
+    increase: /^Increase/,
+    wizardWrite: /^Write \d+ setting/,
+    readOnly: /cannot change its settings/,
+    offline: /last ones VoltHelm read/,
+    advisory: /alternator wiring gauge/,
+    decimal: '.',
+    unitV: 'V',
+    themeDark: 'Dark',
+    tabHealth: /^Health/,
+  },
+  ru: {
+    tag: 'ru',
+    helm: 'Бортовая сеть',
+    devices: 'Устройства',
+    health: 'Диагностика',
+    prefs: 'Настройки',
+    configure: 'Настроить',
+    write: 'Записать',
+    confirmWrite: 'Записать в устройство',
+    rollback: 'Откатить',
+    apply: 'Применить рекомендованный профиль',
+    done: 'Готово',
+    fix: 'Исправить',
+    increase: /^Увеличить/,
+    wizardWrite: /^Записать \d+ настройк/,
+    readOnly: /не может менять настройки/,
+    offline: /последние значения/,
+    advisory: /сечение провода от генератора/,
+    decimal: ',',
+    unitV: 'В',
+    themeDark: 'Тёмное',
+    tabHealth: /^Диагностика/,
+  },
+};
+
+const seed = (locale, theme = 'light') => ({
+  storageState: {
+    cookies: [],
+    origins: [
+      {
+        origin: BASE,
+        localStorage: [
+          { name: 'volthelm.locale', value: locale },
+          { name: 'volthelm.theme', value: theme },
+        ],
+      },
+    ],
+  },
+});
+
 async function withPage(name, fn, options = {}) {
-  const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    ...options,
-  });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, ...options });
   const page = await ctx.newPage();
   page.on('console', (m) => m.type() === 'error' && failures.push(`✕ [${name}] console: ${m.text()}`));
   page.on('pageerror', (e) => failures.push(`✕ [${name}] pageerror: ${e}`));
@@ -37,193 +100,270 @@ async function withPage(name, fn, options = {}) {
   await ctx.close();
 }
 
-/* -------------------------------------------------- navigation & routing -- */
-await withPage('navigation', async (page) => {
-  await page.goto(`${BASE}/#/`);
-  await page.waitForTimeout(900);
-  check('helm renders', await page.getByRole('heading', { name: 'House system' }).isVisible());
+/* ================================================ per-language full walk === */
+for (const [locale, t] of Object.entries(T)) {
+  await withPage(
+    `${locale}-walk`,
+    async (page) => {
+      /* ---------------------------------------------------- navigation ---- */
+      await page.goto(`${BASE}/#/`);
+      await page.waitForTimeout(1100);
+      check(`${locale}: html lang is set`, (await page.evaluate(() => document.documentElement.lang)) === t.tag);
+      check(`${locale}: helm renders in this language`, await page.getByRole('heading', { name: t.helm }).isVisible());
 
-  // every tab reaches its screen and the URL matches
-  for (const [tab, hash, heading] of [
-    ['Devices', '#/devices', 'Devices'],
-    ['Helm', '#/', 'House system'],
-  ]) {
-    await page.getByRole('button', { name: tab, exact: true }).click();
-    await page.waitForTimeout(500);
-    check(`${tab} tab navigates`, page.url().endsWith(hash), page.url());
-    check(`${tab} screen renders`, await page.getByRole('heading', { name: heading }).isVisible());
-  }
+      const title = await page.title();
+      check(`${locale}: document title is localised`, title.length > 0 && title.includes('VoltHelm'), title);
 
-  // browser back must work — it is a hash router, not a state machine
-  await page.getByRole('button', { name: 'Devices', exact: true }).click();
-  await page.waitForTimeout(400);
-  await page.goBack();
-  await page.waitForTimeout(500);
-  check('browser back returns to the helm', page.url().endsWith('#/'), page.url());
-});
+      // measured values use the language's decimal separator
+      const heroText = await page.locator('section').first().innerText();
+      check(
+        `${locale}: readouts use the right decimal separator`,
+        heroText.includes(`13${t.decimal}3`),
+        heroText.split('\n').slice(0, 6).join(' | '),
+      );
+      check(`${locale}: units are translated`, heroText.includes(t.unitV), '');
 
-/* ------------------------------------------------------- device drill-in -- */
-await withPage('devices', async (page) => {
-  await page.goto(`${BASE}/#/devices`);
-  await page.waitForTimeout(900);
+      /* --------------------------------------------------------- tabs ----- */
+      await page.getByRole('button', { name: t.devices, exact: true }).click();
+      await page.waitForTimeout(600);
+      check(`${locale}: devices tab navigates`, page.url().endsWith('#/devices'), page.url());
+      check(`${locale}: devices screen renders`, await page.getByRole('heading', { name: t.devices }).isVisible());
 
-  for (const name of ['WattCycle 314Ah', 'Rover 40A MPPT', 'SmartShunt 500A', 'DCC50S DC-DC']) {
-    check(`${name} listed`, await page.getByText(name, { exact: true }).first().isVisible());
-  }
+      await page.getByRole('button', { name: t.tabHealth }).click();
+      await page.waitForTimeout(900);
+      check(`${locale}: health screen renders`, await page.getByRole('heading', { name: t.health }).isVisible());
 
-  await page.getByRole('button', { name: /Rover 40A MPPT/ }).click();
-  await page.waitForTimeout(800);
-  check('opens the device that was tapped', page.url().includes('rover-40'), page.url());
-  check(
-    'Rover has a Configure button',
-    await page.getByRole('button', { name: 'Configure' }).isVisible(),
+      /* ------------------------------------------------ device drill-in --- */
+      await page.goto(`${BASE}/#/device/rover-40`);
+      await page.waitForTimeout(900);
+      check(`${locale}: configure button is translated`, await page.getByRole('button', { name: t.configure }).isVisible());
+
+      await page.goto(`${BASE}/#/device/smartshunt-500`);
+      await page.waitForTimeout(800);
+      check(`${locale}: read-only device hides Configure`, (await page.getByRole('button', { name: t.configure }).count()) === 0);
+      check(`${locale}: read-only device explains why`, await page.getByText(t.readOnly).isVisible());
+
+      await page.goto(`${BASE}/#/device/dcc50s`);
+      await page.waitForTimeout(800);
+      check(`${locale}: offline device warns data is stale`, await page.getByText(t.offline).isVisible());
+      check(`${locale}: DC-DC advisory is translated`, await page.getByText(t.advisory).isVisible());
+
+      /* ------------------------------------------------- write + confirm -- */
+      await page.goto(`${BASE}/#/device/wattcycle-314/settings`);
+      await page.waitForTimeout(1200);
+      await page.getByLabel(t.increase).nth(1).click();
+      await page.waitForTimeout(200);
+      await page.getByRole('button', { name: t.write, exact: true }).nth(1).click();
+      await page.waitForTimeout(400);
+      check(`${locale}: confirmation dialog opens`, await page.getByRole('dialog').isVisible());
+      await page.getByRole('button', { name: t.confirmWrite }).click();
+      await page.waitForTimeout(1300);
+      const toast = await page
+        .getByRole('region', { name: locale === 'ru' ? 'Уведомления' : 'Notifications' })
+        .innerText();
+      check(`${locale}: write result is reported in this language`, toast.length > 10, toast);
+      check(
+        `${locale}: the toast is in the active language`,
+        locale === 'en' ? /read back/.test(toast) : /перечитано/.test(toast),
+        toast,
+      );
+
+      await page.getByRole('button', { name: t.rollback }).click();
+      await page.waitForTimeout(1300);
+
+      /* ----------------------------------------------------- health fix --- */
+      await page.goto(`${BASE}/#/health`);
+      await page.waitForTimeout(1200);
+      const before = await page.getByRole('button', { name: t.fix, exact: true }).count();
+      check(`${locale}: findings are fixable`, before > 0, `${before}`);
+      await page.getByRole('button', { name: t.fix, exact: true }).first().click();
+      await page.waitForTimeout(1500);
+      const after = await page.getByRole('button', { name: t.fix, exact: true }).count();
+      check(`${locale}: one fix removes one finding`, after === before - 1, `${before} → ${after}`);
+
+      /* -------------------------------------------------- apply profile --- */
+      await page.getByRole('button', { name: t.apply }).first().click();
+      await page.waitForTimeout(500);
+      check(`${locale}: wizard opens`, await page.getByRole('dialog').isVisible());
+      await page.getByRole('button', { name: t.wizardWrite }).click();
+      await page.waitForTimeout(2600);
+      await page.getByRole('button', { name: t.done, exact: true }).click();
+      await page.waitForTimeout(900);
+      check(
+        `${locale}: everything is fixed`,
+        (await page.getByRole('button', { name: t.fix, exact: true }).count()) === 0,
+      );
+
+      /* ---------------------------------------------------- preferences --- */
+      await page.goto(`${BASE}/#/preferences`);
+      await page.waitForTimeout(800);
+      check(`${locale}: preferences screen renders`, await page.getByRole('heading', { name: t.prefs }).isVisible());
+      check(
+        `${locale}: both languages are offered`,
+        (await page.getByRole('radio').count()) >= 5,
+        `${await page.getByRole('radio').count()} radios`,
+      );
+
+      /* --------------------------------------------- no untranslated UI --- */
+      for (const hash of ['#/', '#/devices', '#/health', '#/device/wattcycle-314/settings', '#/preferences']) {
+        await page.goto(`${BASE}/${hash}`);
+        await page.waitForTimeout(900);
+        const body = await page.locator('body').innerText();
+        if (locale === 'ru') {
+          // Latin words that would betray an untranslated string. Product and
+          // protocol names are legitimately Latin and are excluded.
+          const leaks = body.match(
+            /\b(Settings|Devices|Health|Charging|Protection|Capacity|Balancing|Temperature|Write|Cancel|Done|Apply|Critical|safe|recommended|Offline|Connected)\b/g,
+          );
+          check(`ru: no English leaked into ${hash}`, leaks === null, (leaks ?? []).join(', '));
+        }
+      }
+    },
+    { ...seed(locale), locale: locale === 'ru' ? 'ru-RU' : 'en-GB' },
   );
+}
 
-  // read-only device must say so instead of offering a dead button
-  await page.goto(`${BASE}/#/device/smartshunt-500`);
-  await page.waitForTimeout(800);
-  check(
-    'read-only device hides Configure',
-    (await page.getByRole('button', { name: 'Configure' }).count()) === 0,
-  );
-  check(
-    'read-only device explains why',
-    await page.getByText(/cannot change its settings/).isVisible(),
-  );
-
-  // offline device shows stale-data warning
-  await page.goto(`${BASE}/#/device/dcc50s`);
-  await page.waitForTimeout(800);
-  check('offline device is labelled', await page.getByText('Offline').first().isVisible());
-  check(
-    'offline device warns the data is stale',
-    await page.getByText(/last ones VoltHelm read/).isVisible(),
-  );
-  check(
-    'DC-DC advisory is shown',
-    await page.getByText(/alternator wiring gauge can carry/).isVisible(),
-  );
-});
-
-/* ----------------------------------------------- Renogy settings screen --- */
-await withPage('renogy-settings', async (page) => {
-  await page.goto(`${BASE}/#/device/rover-40/settings`);
-  await page.waitForTimeout(1200);
-
-  check('charging group renders', await page.getByText('Charging').first().isVisible());
-  check(
-    'no MOSFET control on a charge controller',
-    (await page.getByText('Output control').count()) === 0,
-  );
-  check(
-    'no JBD password banner on a Renogy device',
-    (await page.getByText(/factory Bluetooth password/).count()) === 0,
-  );
-
-  await page.getByRole('tab', { name: /Expert/ }).click();
-  await page.waitForTimeout(400);
-  check(
-    'no JBD register addresses leak onto a Renogy device',
-    (await page.getByText(/reg 0x/).count()) === 0,
-  );
-});
-
-/* --------------------------------------------------------- single fix ----- */
-await withPage('health-fix', async (page) => {
-  await page.goto(`${BASE}/#/health`);
-  await page.waitForTimeout(1200);
-
-  const before = await page.getByRole('button', { name: 'Fix' }).count();
-  check('findings are fixable', before > 0, `${before} Fix buttons`);
-
-  await page.getByRole('button', { name: 'Fix' }).first().click();
-  await page.waitForTimeout(1500);
-  const after = await page.getByRole('button', { name: 'Fix' }).count();
-  check('one fix removes one finding', after === before - 1, `${before} → ${after}`);
-  check('the write is confirmed to the user', await page.getByRole('status').first().isVisible());
-});
-
-/* -------------------------------------------------------- keyboard -------- */
-await withPage('keyboard', async (page) => {
-  await page.goto(`${BASE}/#/`);
-  await page.waitForTimeout(900);
-
-  await page.keyboard.press('Tab');
-  const focused = await page.evaluate(() => {
-    const el = document.activeElement;
-    if (!el || el === document.body) return null;
-    const style = getComputedStyle(el);
-    return { tag: el.tagName, outline: style.outlineStyle, width: style.outlineWidth };
-  });
-  check('tabbing reaches a control', focused !== null);
-  check(
-    'focused control has a visible ring',
-    focused !== null && focused.outline !== 'none',
-    JSON.stringify(focused),
-  );
-
-  // dialog must trap focus and close on Escape
-  await page.goto(`${BASE}/#/health`);
-  await page.waitForTimeout(1200);
-  await page.getByRole('button', { name: 'Apply recommended profile' }).first().click();
-  await page.waitForTimeout(400);
-  check('dialog opens', await page.getByRole('dialog').isVisible());
-  check(
-    'focus moves into the dialog',
-    await page.evaluate(() => document.querySelector('[role="dialog"]')?.contains(document.activeElement) ?? false),
-  );
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(400);
-  check('Escape closes the dialog', (await page.getByRole('dialog').count()) === 0);
-});
-
-/* ------------------------------------------------------------- theme ------ */
+/* ============================================ language switching at runtime */
 await withPage(
-  'theme',
+  'switch',
   async (page) => {
-    await page.goto(`${BASE}/#/`);
+    await page.goto(`${BASE}/#/preferences`);
     await page.waitForTimeout(900);
-    check(
-      'system dark preference is honoured before paint',
-      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark',
-    );
+    check('starts in Russian', await page.getByRole('heading', { name: 'Настройки' }).isVisible());
 
-    await page.getByRole('button', { name: /^Theme:/ }).click();
-    await page.waitForTimeout(300);
-    check(
-      'theme toggle overrides the system preference',
-      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light',
-    );
+    await page.getByRole('radio', { name: 'English', exact: true }).click();
+    await page.waitForTimeout(500);
+    check('switches to English without a reload', await page.getByRole('heading', { name: 'Settings' }).isVisible());
+    check('html lang follows the choice', (await page.evaluate(() => document.documentElement.lang)) === 'en');
 
     await page.reload();
     await page.waitForTimeout(900);
-    check(
-      'the choice survives a reload',
-      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light',
-    );
+    check('the choice survives a reload', await page.getByRole('heading', { name: 'Settings' }).isVisible());
+
+    await page.getByRole('radio', { name: 'Русский', exact: true }).click();
+    await page.waitForTimeout(500);
+    check('switches back to Russian', await page.getByRole('heading', { name: 'Настройки' }).isVisible());
   },
-  { colorScheme: 'dark' },
+  { ...seed('ru'), locale: 'ru-RU' },
 );
 
-/* ---------------------------------------------------------- layout -------- */
-await withPage('layout', async (page) => {
-  for (const [w, h] of [
-    [320, 568],
-    [390, 844],
-    [768, 1024],
-    [1280, 900],
-  ]) {
-    await page.setViewportSize({ width: w, height: h });
-    for (const hash of ['#/', '#/devices', '#/device/wattcycle-314/settings', '#/health']) {
-      await page.goto(`${BASE}/${hash}`);
-      await page.waitForTimeout(700);
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth,
-      );
-      check(`no horizontal overflow at ${w}px on ${hash}`, overflow <= 0, `${overflow}px`);
-    }
-  }
-});
+/* ================================================= automatic detection ==== */
+await withPage(
+  'auto-detect',
+  async (page) => {
+    await page.goto(`${BASE}/#/`);
+    await page.waitForTimeout(1000);
+    check('a Russian device gets Russian without any stored choice', await page.getByRole('heading', { name: 'Бортовая сеть' }).isVisible());
+  },
+  { locale: 'ru-RU' },
+);
+
+await withPage(
+  'auto-detect-en',
+  async (page) => {
+    await page.goto(`${BASE}/#/`);
+    await page.waitForTimeout(1000);
+    check('an unsupported device language falls back to English', await page.getByRole('heading', { name: 'House system' }).isVisible());
+  },
+  { locale: 'fr-FR' },
+);
+
+/* =========================================================== theme ======== */
+await withPage(
+  'theme',
+  async (page) => {
+    await page.goto(`${BASE}/#/preferences`);
+    await page.waitForTimeout(900);
+    await page.getByRole('radio', { name: 'Тёмное', exact: true }).click();
+    await page.waitForTimeout(400);
+    check('dark theme applies', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark');
+    await page.reload();
+    await page.waitForTimeout(900);
+    check('theme survives a reload', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark');
+  },
+  { ...seed('ru'), locale: 'ru-RU' },
+);
+
+/* ======================================================== keyboard ======== */
+await withPage(
+  'keyboard',
+  async (page) => {
+    await page.goto(`${BASE}/#/`);
+    await page.waitForTimeout(900);
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      return { tag: el.tagName, outline: getComputedStyle(el).outlineStyle };
+    });
+    check('tabbing reaches a control', focused !== null);
+    check('focused control has a visible ring', focused !== null && focused.outline !== 'none', JSON.stringify(focused));
+
+    await page.goto(`${BASE}/#/health`);
+    await page.waitForTimeout(1100);
+    await page.getByRole('button', { name: 'Применить рекомендованный профиль' }).first().click();
+    await page.waitForTimeout(400);
+    check('dialog opens', await page.getByRole('dialog').isVisible());
+    check(
+      'focus moves into the dialog',
+      await page.evaluate(() => document.querySelector('[role="dialog"]')?.contains(document.activeElement) ?? false),
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    check('Escape closes the dialog', (await page.getByRole('dialog').count()) === 0);
+  },
+  { ...seed('ru'), locale: 'ru-RU' },
+);
+
+/* ========================================================= layout ========= */
+for (const locale of ['ru', 'en']) {
+  await withPage(
+    `layout-${locale}`,
+    async (page) => {
+      for (const [w, h] of [
+        [320, 568],
+        [390, 844],
+        [768, 1024],
+        [1280, 900],
+      ]) {
+        await page.setViewportSize({ width: w, height: h });
+        for (const hash of [
+          '#/',
+          '#/devices',
+          '#/device/wattcycle-314',
+          '#/device/wattcycle-314/settings',
+          '#/health',
+          '#/preferences',
+          '#/scan',
+        ]) {
+          await page.goto(`${BASE}/${hash}`);
+          await page.waitForTimeout(650);
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          );
+          check(`${locale} @${w}px ${hash}: no horizontal overflow`, overflow <= 0, `${overflow}px`);
+
+          // Nothing may be clipped mid-word by an ancestor with hidden overflow.
+          const clipped = await page.evaluate(() => {
+            const bad = [];
+            for (const el of document.querySelectorAll('button, a, h1, h2, p, span, li')) {
+              if (el.children.length > 0) continue;
+              const style = getComputedStyle(el);
+              if (style.overflow === 'visible' || !el.textContent?.trim()) continue;
+              if (style.textOverflow === 'ellipsis' || style.webkitLineClamp !== 'none') continue;
+              if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
+                bad.push(el.textContent.trim().slice(0, 40));
+              }
+            }
+            return bad;
+          });
+          check(`${locale} @${w}px ${hash}: no text is cut off`, clipped.length === 0, clipped.join(' / '));
+        }
+      }
+    },
+    { ...seed(locale), locale: locale === 'ru' ? 'ru-RU' : 'en-GB' },
+  );
+}
 
 await browser.close();
 

@@ -14,6 +14,7 @@
  * `aria-hidden`.
  */
 import { memo, useId } from 'react';
+import { useMessages } from '../../i18n';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -23,10 +24,13 @@ export const NetChart = memo(function NetChart({
   data,
   height = 118,
   summary,
+  unit = 'W',
 }: {
   data: readonly number[];
   height?: number;
   summary?: string;
+  /** Localised unit symbol for the axis labels. */
+  unit?: string;
 }) {
   const w = 320;
   const pad = 10;
@@ -83,10 +87,10 @@ export const NetChart = memo(function NetChart({
           strokeWidth="2.5"
         />
         <text x="1" y="9" className="fill-[rgb(var(--vh-ink-faint))] font-mono" fontSize="9">
-          +{maxAbs} W
+          +{maxAbs} {unit}
         </text>
         <text x="1" y={height - 1} className="fill-[rgb(var(--vh-ink-faint))] font-mono" fontSize="9">
-          −{maxAbs} W
+          −{maxAbs} {unit}
         </text>
         {['00:00', '06:00', '12:00', '18:00', '24:00'].map((t, i) => (
           <text
@@ -264,12 +268,13 @@ export const Sparkline = memo(function Sparkline({
 });
 
 function ChartFallback({ height }: { height: number }) {
+  const m = useMessages();
   return (
     <div
       className="flex items-center justify-center rounded-well bg-panel2 text-micro text-muted"
       style={{ height }}
     >
-      Not enough data yet
+      {m.a11y.chartNoData}
     </div>
   );
 }
