@@ -1,0 +1,85 @@
+/**
+ * VoltHelm design tokens.
+ *
+ * The visual language is marine/automotive *instrumentation*: an engraved switch
+ * panel at the helm. Labels are silkscreen legends, every measured value is
+ * monospaced, and the one loud element is the energy bus rail in the hero.
+ *
+ * Colours are stored as raw `R G B` channels so Tailwind's `/<alpha-value>`
+ * modifier works (`bg-accent/10`, `text-charge/70`, …).
+ */
+
+:root {
+  /* ---- surfaces ---------------------------------------------------------- */
+  --vh-canvas: 244 246 250; /* #F4F6FA — cold instrument light */
+  --vh-panel: 255 255 255;
+  --vh-panel-2: 237 241 247; /* recessed wells, track backgrounds */
+  --vh-line: 226 232 240;
+  --vh-line-strong: 203 213 225;
+
+  /* ---- ink --------------------------------------------------------------- */
+  --vh-ink: 16 23 31;
+  --vh-ink-muted: 100 116 139;
+  --vh-ink-faint: 148 163 184;
+
+  /* ---- brand + semantics ------------------------------------------------- */
+  --vh-accent: 31 111 235; /* helm blue */
+  --vh-accent-ink: 255 255 255; /* text on accent */
+  --vh-charge: 14 159 110; /* energy in */
+  --vh-solar: 242 160 12; /* sun */
+  --vh-warn: 217 119 6;
+  --vh-alert: 224 65 63; /* trip / danger */
+
+  /* hero — deep instrument navy, not the generic bright-blue card */
+  --vh-hero-from: 12 34 60;
+  --vh-hero-to: 21 58 97;
+  --vh-hero-ink: 255 255 255;
+
+  /* ---- elevation --------------------------------------------------------- */
+  --vh-shadow-sm: 0 1px 2px rgb(16 23 31 / 0.05);
+  --vh-shadow-panel: 0 1px 2px rgb(16 23 31 / 0.04), 0 6px 20px -12px rgb(16 23 31 / 0.14);
+  --vh-shadow-lift: 0 2px 4px rgb(16 23 31 / 0.05), 0 18px 40px -20px rgb(16 23 31 / 0.28);
+  --vh-shadow-hero: 0 20px 50px -28px rgb(12 34 60 / 0.65);
+
+  /* ---- motion ------------------------------------------------------------ */
+  --vh-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --vh-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --vh-dur-fast: 140ms;
+  --vh-dur: 220ms;
+  --vh-dur-slow: 340ms;
+
+  /* stagger step for the single orchestrated entrance moment */
+  --vh-stagger: 46ms;
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --vh-canvas: 10 15 22; /* #0A0F16 — night helm */
+  --vh-panel: 18 26 36;
+  --vh-panel-2: 27 37 50;
+  --vh-line: 33 45 60;
+  --vh-line-strong: 51 67 87;
+
+  --vh-ink: 232 238 246;
+  --vh-ink-muted: 148 163 184;
+  --vh-ink-faint: 100 116 139;
+
+  --vh-accent: 75 147 255;
+  --vh-accent-ink: 6 13 22;
+  --vh-charge: 34 197 138;
+  --vh-solar: 251 175 40;
+  --vh-warn: 245 158 11;
+  --vh-alert: 248 113 111;
+
+  --vh-hero-from: 9 24 42;
+  --vh-hero-to: 17 44 76;
+  --vh-hero-ink: 255 255 255;
+
+  --vh-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --vh-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 20px -12px rgb(0 0 0 / 0.7);
+  --vh-shadow-lift: 0 2px 4px rgb(0 0 0 / 0.4), 0 18px 40px -20px rgb(0 0 0 / 0.85);
+  --vh-shadow-hero: 0 20px 50px -28px rgb(0 0 0 / 0.9);
+
+  color-scheme: dark;
+}

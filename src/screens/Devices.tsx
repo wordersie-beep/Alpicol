@@ -1,0 +1,119 @@
+/**
+ * Devices — the fleet list.
+ *
+ * 0.9 had a "Devices" tab that always opened the same hardcoded battery, so the
+ * shunt, the MPPT and the DC-DC were unreachable. Every device in `FLEET` is
+ * now addressable, and what VoltHelm can actually do with each one (read /
+ * settings / full control) is stated up front instead of implied.
+ */
+import type { Route } from '../app/router';
+import {
+  GlyphTile,
+  Icon,
+  Panel,
+  Pill,
+  SignalBars,
+  TierChip,
+  cx,
+  type IconName,
+  type Tone,
+} from '../components/ui/primitives';
+import { FLEET, type DeviceKind, type FleetDevice } from '../state/fleet';
+import { useFleetHealth } from '../state/health';
+import { ThemeToggle } from './parts/ThemeToggle';
+
+const KIND_ICON: Record<DeviceKind, IconName> = {
+  battery: 'battery',
+  solar: 'solar',
+  shunt: 'shunt',
+  dcdc: 'dcdc',
+};
+
+const KIND_TONE: Record<DeviceKind, Tone> = {
+  battery: 'charge',
+  solar: 'solar',
+  shunt: 'accent',
+  dcdc: 'neutral',
+};
+
+export default function Devices({ go }: { go: (r: Route) => void }) {
+  const health = useFleetHealth();
+  const findingsFor = (d: FleetDevice) =>
+    health.find((h) => h.device.id === d.id)?.badge.total ?? 0;
+
+  return (
+    <div className="stagger mx-auto w-full max-w-md px-4 pb-safe pt-safe md:max-w-2xl">
+      <header className="flex items-center justify-between gap-3">
+        <div>
+          <p className="legend">Fleet</p>
+          <h1 className="mt-1 text-screen font-semibold">Devices</h1>
+        </div>
+        <ThemeToggle />
+      </header>
+
+      <ul className="mt-4 space-y-2.5">
+        {FLEET.map((d, i) => {
+          const findings = findingsFor(d);
+          return (
+            <li key={d.id} style={{ ['--i' as string]: i + 1 }}>
+              <button
+                type="button"
+                onClick={() => go({ name: 'device', id: d.id })}
+                className="panel flex w-full items-center gap-3 p-3.5 text-left transition duration-fast hover:shadow-lift active:scale-[.99]"
+              >
+                <GlyphTile name={KIND_ICON[d.kind]} tone={KIND_TONE[d.kind]} size={40} />
+
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate text-body font-semibold">{d.name}</span>
+                    {findings > 0 && (
+                      <span className="shrink-0 rounded-full bg-warn/10 px-1.5 font-mono text-legend font-bold text-warn">
+                        {findings}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block truncate text-micro text-muted">{d.model}</span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-legend text-faint">{d.protocolLabel}</span>
+                    <TierChip tier={d.tier} />
+                  </span>
+                </span>
+
+                <span className="flex shrink-0 flex-col items-end gap-1.5">
+                  {d.connected ? (
+                    <SignalBars rssi={d.rssi} />
+                  ) : (
+                    <Pill tone="neutral">Offline</Pill>
+                  )}
+                  <Icon name="chevron" size={16} className="text-faint" />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <Panel className="mt-3 p-4" index={FLEET.length + 1}>
+        <div className="flex items-start gap-3">
+          <span className={cx('mt-0.5 shrink-0 text-muted')}>
+            <Icon name="scan" size={17} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-body font-semibold">Missing a device?</p>
+            <p className="mt-1 text-micro leading-relaxed text-muted">
+              VoltHelm finds BLE energy devices near you and identifies the protocol
+              automatically. Nothing is uploaded — all data stays on this device.
+            </p>
+            <button
+              type="button"
+              onClick={() => go({ name: 'scan' })}
+              className="mt-2.5 text-micro font-semibold text-accent"
+            >
+              Scan for devices →
+            </button>
+          </div>
+        </div>
+      </Panel>
+    </div>
+  );
+}
