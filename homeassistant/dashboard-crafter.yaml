@@ -1,0 +1,371 @@
+# =============================================================================
+#  Панель Home Assistant «Фургон» для телеметрии VW Crafter
+# -----------------------------------------------------------------------------
+#  Как поставить:
+#    Настройки -> Панели -> Добавить панель -> «Только вручную»
+#    -> открыть панель -> Изменить -> три точки -> «Редактор YAML»
+#    -> вставить содержимое этого файла целиком.
+#
+#  Только штатные карточки Home Assistant, без HACS-зависимостей.
+# =============================================================================
+views:
+  # ---------------------------------------------------------------------------
+  - title: Где фургон
+    path: gde
+    icon: mdi:map-marker
+    cards:
+      - type: map
+        title: Положение фургона
+        default_zoom: 14
+        hours_to_show: 24
+        entities:
+          - entity: sensor.furgon_mestopolozhenie
+          - entity: device_tracker.furgon_crafter
+
+      - type: entities
+        title: Состояние
+        entities:
+          - entity: sensor.furgon_mestopolozhenie
+            name: Статус
+          - entity: binary_sensor.vw_crafter_moving
+            name: В движении
+          - entity: binary_sensor.vw_crafter_ignition
+            name: Зажигание
+          - entity: binary_sensor.vw_crafter_engine_running
+            name: Двигатель
+          - type: divider
+          - entity: binary_sensor.vw_crafter_gps_fix
+            name: Спутники пойманы
+          - entity: sensor.vw_crafter_gps_sats
+            name: Спутников видно
+          - entity: sensor.vw_crafter_gps_hdop
+            name: Точность (HDOP)
+          - entity: sensor.vw_crafter_gps_fix_age
+            name: Секунд без фиксации
+          - type: divider
+          - entity: sensor.vw_crafter_gps_speed
+            name: Скорость по GPS
+          - entity: sensor.vw_crafter_gps_course
+            name: Курс
+          - entity: sensor.vw_crafter_gps_alt
+            name: Высота
+
+      - type: entities
+        title: Последняя стоянка
+        entities:
+          - entity: sensor.vw_crafter_park_lat
+            name: Широта
+          - entity: sensor.vw_crafter_park_lon
+            name: Долгота
+
+      - type: entities
+        title: Связь
+        entities:
+          - entity: binary_sensor.vw_crafter_home_assistant_api
+            name: Телеметрия на связи
+          - entity: sensor.vw_crafter_rssi
+            name: Уровень Wi-Fi
+          - entity: sensor.vw_crafter_uptime
+            name: Время работы устройства
+          - entity: sensor.vw_crafter_esphome_version
+            name: Версия прошивки
+
+  # ---------------------------------------------------------------------------
+  - title: Двигатель
+    path: engine
+    icon: mdi:engine
+    cards:
+      - type: grid
+        columns: 2
+        square: false
+        cards:
+          - type: gauge
+            entity: sensor.vw_crafter_rpm
+            name: Обороты
+            min: 0
+            max: 4500
+            severity: {green: 0, yellow: 3000, red: 4000}
+          - type: gauge
+            entity: sensor.vw_crafter_speed_can
+            name: Скорость
+            min: 0
+            max: 160
+          - type: gauge
+            entity: sensor.vw_crafter_boost
+            name: Наддув, бар
+            min: 0
+            max: 2
+          - type: gauge
+            entity: sensor.vw_crafter_load
+            name: Нагрузка, %
+            min: 0
+            max: 100
+
+      - type: entities
+        title: Впуск и наддув
+        entities:
+          - entity: sensor.vw_crafter_map
+            name: Давление во впуске
+          - entity: sensor.vw_crafter_baro
+            name: Атмосферное давление
+          - entity: sensor.vw_crafter_boost_fb
+            name: Обратная связь регулятора
+          - entity: sensor.vw_crafter_maf
+            name: Массовый расход воздуха
+          - entity: sensor.vw_crafter_iat
+            name: Температура впуска
+          - entity: sensor.vw_crafter_throttle
+            name: Заслонка
+          - entity: sensor.vw_crafter_throttle_rel
+            name: Заслонка относительная
+
+      - type: entities
+        title: Топливная система
+        entities:
+          - entity: sensor.vw_crafter_rail
+            name: Давление в рампе
+          - entity: sensor.vw_crafter_pedal
+            name: Педаль газа
+          - entity: sensor.vw_crafter_torque
+            name: Крутящий момент
+          - entity: sensor.vw_crafter_runtime
+            name: Время работы двигателя
+
+      - type: entities
+        title: Рециркуляция и сажевый фильтр
+        entities:
+          - entity: sensor.vw_crafter_egr_cmd
+            name: EGR заданное
+          - entity: sensor.vw_crafter_egr_error
+            name: EGR ошибка
+          - entity: sensor.vw_crafter_dpf_temp
+            name: Температура DPF
+          - entity: sensor.vw_crafter_dpf_soot
+            name: Масса сажи
+          - entity: sensor.vw_crafter_dpf_regen
+            name: Статус регенерации
+
+      - type: history-graph
+        title: Обороты и скорость
+        hours_to_show: 2
+        entities:
+          - sensor.vw_crafter_rpm
+          - sensor.vw_crafter_speed_can
+
+  # ---------------------------------------------------------------------------
+  - title: Топливо и температуры
+    path: fuel
+    icon: mdi:gas-station
+    cards:
+      - type: gauge
+        entity: sensor.vw_crafter_fuel_level
+        name: Бак
+        min: 0
+        max: 100
+        severity: {red: 0, yellow: 15, green: 30}
+
+      - type: entities
+        title: Расход
+        entities:
+          - entity: sensor.vw_crafter_fuel_liters
+            name: Остаток в баке
+          - entity: sensor.furgon_zapas_khoda
+            name: Запас хода
+          - type: divider
+          - entity: sensor.vw_crafter_fuel_rate
+            name: Расход сейчас, л/ч
+          - entity: sensor.vw_crafter_fuel_l100
+            name: Расход сейчас, л/100 км
+          - entity: sensor.vw_crafter_avg_l100
+            name: Средний расход
+          - type: divider
+          - entity: sensor.vw_crafter_fuel_total
+            name: Израсходовано всего
+          - entity: sensor.vw_crafter_fuel_counter
+            name: Счётчик топлива ЭБУ
+          - entity: sensor.vw_crafter_trip
+            name: Накопленный пробег
+          - entity: sensor.vw_crafter_odometer
+            name: Одометр
+
+      - type: entities
+        title: Температуры
+        entities:
+          - entity: sensor.vw_crafter_coolant
+            name: Охлаждающая жидкость
+          - entity: sensor.vw_crafter_oil_temp
+            name: Масло двигателя
+          - entity: sensor.vw_crafter_cabin
+            name: В салоне
+          - entity: sensor.vw_crafter_ambient_ecu
+            name: Наружная (ЭБУ)
+          - entity: sensor.vw_crafter_ambient_cluster
+            name: Наружная (щиток)
+          - entity: sensor.vw_crafter_ambient_ac
+            name: Наружная (климат)
+
+      - type: entities
+        title: Масло и бортсеть
+        entities:
+          - entity: sensor.vw_crafter_oil_level
+            name: Уровень масла
+          - entity: binary_sensor.vw_crafter_oil_warning
+            name: Предупреждение по маслу
+          - entity: sensor.vw_crafter_volt_ecu
+            name: Напряжение (ЭБУ)
+          - entity: sensor.vw_crafter_volt_bcm
+            name: Напряжение (кузовной блок)
+
+      - type: history-graph
+        title: Температура ОЖ за сутки
+        hours_to_show: 24
+        entities:
+          - sensor.vw_crafter_coolant
+          - sensor.vw_crafter_oil_temp
+
+  # ---------------------------------------------------------------------------
+  - title: Кузов
+    path: body
+    icon: mdi:car-door
+    cards:
+      - type: markdown
+        content: >
+          ### Кузовные датчики
+
+
+          Заполняются только после того, как найдены широковещательные CAN-ID
+          вашего фургона (см. README, раздел 5). До этого сущности будут
+          в состоянии «недоступно» — это ожидаемо, а не поломка.
+
+
+          На Crafter 2E кузовная шина может быть вообще не выведена на разъём
+          OBD-II. Проверяется кнопкой **«Показать карту шины»** после поездки.
+
+      - type: entities
+        title: Двери
+        entities:
+          - binary_sensor.vw_crafter_door_driver
+          - binary_sensor.vw_crafter_door_passenger
+          - binary_sensor.vw_crafter_door_sliding
+          - binary_sensor.vw_crafter_door_rear_l
+          - binary_sensor.vw_crafter_door_rear_r
+          - binary_sensor.vw_crafter_hood
+
+      - type: entities
+        title: Свет
+        entities:
+          - binary_sensor.vw_crafter_low_beam
+          - binary_sensor.vw_crafter_high_beam
+          - binary_sensor.vw_crafter_position
+          - binary_sensor.vw_crafter_fog_front
+          - binary_sensor.vw_crafter_fog_rear
+          - binary_sensor.vw_crafter_turn_left
+          - binary_sensor.vw_crafter_turn_right
+          - binary_sensor.vw_crafter_brake_light
+
+      - type: entities
+        title: Управление и динамика
+        entities:
+          - binary_sensor.vw_crafter_handbrake
+          - binary_sensor.vw_crafter_seatbelt
+          - binary_sensor.vw_crafter_clutch
+          - binary_sensor.vw_crafter_brake_pedal
+          - entity: sensor.vw_crafter_sas
+            name: Угол руля
+          - entity: sensor.vw_crafter_gear
+            name: Передача
+          - entity: sensor.vw_crafter_gear_ratio
+            name: Передаточное отношение
+
+      - type: entities
+        title: Скорости колёс
+        entities:
+          - sensor.vw_crafter_wheel_fl
+          - sensor.vw_crafter_wheel_fr
+          - sensor.vw_crafter_wheel_rl
+          - sensor.vw_crafter_wheel_rr
+
+  # ---------------------------------------------------------------------------
+  - title: Диагностика
+    path: diag
+    icon: mdi:wrench
+    cards:
+      - type: entities
+        title: Ошибки
+        entities:
+          - entity: binary_sensor.vw_crafter_check_engine_mil
+            name: Check Engine
+          - entity: sensor.vw_crafter_dtc_count
+            name: Количество кодов
+          - entity: sensor.vw_crafter_dtc_list
+            name: Коды
+          - entity: sensor.vw_crafter_dist_mil
+            name: Пробег с лампой
+          - entity: sensor.vw_crafter_dist_cleared
+            name: Пробег после сброса
+          - type: divider
+          - entity: button.vw_crafter_read_dtc
+            name: Прочитать коды
+          - entity: button.vw_crafter_obd_clear_dtc_04
+            name: Стереть коды (OBD)
+          - entity: button.vw_crafter_uds_clear_dtc_14
+            name: Стереть коды (UDS)
+          - entity: button.vw_crafter_ext_session
+            name: Расширенная сессия UDS
+          - entity: switch.vw_crafter_can_unlock
+            name: Разблокировать опасные команды
+
+      - type: entities
+        title: Автомобиль
+        entities:
+          - entity: sensor.vw_crafter_vin
+            name: VIN
+          - entity: button.vw_crafter_read_vin
+            name: Прочитать VIN
+          - entity: sensor.vw_crafter_torque_ref
+            name: Эталонный момент
+
+      - type: entities
+        title: Шина CAN
+        entities:
+          - entity: sensor.vw_crafter_can_fps
+            name: Кадров в секунду
+          - entity: sensor.vw_crafter_bus_ids
+            name: Уникальных ID на шине
+          - entity: sensor.vw_crafter_uds_timeouts
+            name: Таймаутов опроса
+          - type: divider
+          - entity: switch.vw_crafter_vag_uds
+            name: Опрос расширенных данных
+          - entity: switch.vw_crafter_can_modules
+            name: Опрос других блоков
+
+      - type: entities
+        title: Реверс-инжиниринг
+        entities:
+          - entity: switch.vw_crafter_can_sniffer_diff
+            name: Сниффер — только изменения
+          - entity: switch.vw_crafter_can_sniffer
+            name: Сниффер — полный дамп
+          - entity: button.vw_crafter_bus_map
+            name: Показать карту шины
+          - entity: button.vw_crafter_bus_map_clear
+            name: Очистить карту шины
+          - type: divider
+          - entity: number.vw_crafter_scan_from
+            name: Скан DID — начало
+          - entity: number.vw_crafter_scan_to
+            name: Скан DID — конец
+          - entity: button.vw_crafter_scan_did
+            name: Сканировать DID
+          - entity: button.vw_crafter_scan_pids
+            name: Показать поддерживаемые PID
+          - entity: button.vw_crafter_scan_stop
+            name: Остановить сканирование
+          - type: divider
+          - entity: button.vw_crafter_reset_disabled
+            name: Сбросить неподдерживаемые
+          - entity: button.vw_crafter_restart
+            name: Перезагрузить устройство
+          - entity: light.vw_crafter_status_led
+            name: Индикатор

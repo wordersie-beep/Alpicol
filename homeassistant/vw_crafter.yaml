@@ -1,0 +1,289 @@
+# =============================================================================
+#  Пакет Home Assistant для телеметрии VW Crafter (ESPHome-устройство vw-crafter)
+# -----------------------------------------------------------------------------
+#  Куда положить:  /config/packages/vw_crafter.yaml
+#  Что включить в configuration.yaml (если ещё не включено):
+#      homeassistant:
+#        packages: !include_dir_named packages
+#
+#  Проверено под Home Assistant 2026.7.4 (device_tracker.see и
+#  notify.mobile_app_home в системе присутствуют).
+#
+#  Все entity_id ниже — те, что создаст ESPHome-конфигурация
+#  esphome/vw-crafter-can.yaml при имени узла "vw-crafter".
+#  Если после первого подключения имена окажутся другими — правьте только
+#  этот файл, прошивку трогать не нужно.
+#
+#  Два датчика создаёт сам этот пакет (Home Assistant транслитерирует
+#  русские имена в entity_id):
+#      sensor.furgon_mestopolozhenie  — «Фургон · Местоположение» (для карты)
+#      sensor.furgon_zapas_khoda      — «Фургон · Запас хода»
+#  Зона стоянки в системе уже есть: zone.furgon.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+#  Сущность для карты. Датчик с атрибутами latitude/longitude отображается
+#  на карточке «Карта» точно так же, как трекер телефона.
+# -----------------------------------------------------------------------------
+template:
+  - sensor:
+      - name: "Фургон · Местоположение"
+        unique_id: vw_crafter_location
+        icon: mdi:van-utility
+        state: >
+          {% set fix = states('binary_sensor.vw_crafter_gps_fix') %}
+          {% if fix == 'on' %}
+            {{ 'В движении' if is_state('binary_sensor.vw_crafter_moving','on') else 'На стоянке' }}
+          {% elif fix == 'off' %}
+            Нет спутников
+          {% else %}
+            Нет связи
+          {% endif %}
+        attributes:
+          # Пока GPS ловит — показываем живые координаты.
+          # Потерял небо (гараж, подземный паркинг) — показываем место стоянки,
+          # чтобы метка на карте не пропадала.
+          latitude: >
+            {% if is_state('binary_sensor.vw_crafter_gps_fix','on') %}
+              {{ states('sensor.vw_crafter_gps_lat') | float(0) }}
+            {% else %}
+              {{ states('sensor.vw_crafter_park_lat') | float(0) }}
+            {% endif %}
+          longitude: >
+            {% if is_state('binary_sensor.vw_crafter_gps_fix','on') %}
+              {{ states('sensor.vw_crafter_gps_lon') | float(0) }}
+            {% else %}
+              {{ states('sensor.vw_crafter_park_lon') | float(0) }}
+            {% endif %}
+          gps_accuracy: >
+            {{ (states('sensor.vw_crafter_gps_hdop') | float(99) * 5) | round(0) }}
+          source_type: gps
+
+      - name: "Фургон · Запас хода"
+        unique_id: vw_crafter_range
+        unit_of_measurement: "km"
+        device_class: distance
+        state_class: measurement
+        icon: mdi:map-marker-distance
+        # Остаток топлива / средний расход. Пока средний расход не накопился,
+        # берём разумные для Crafter 2.0 TDI 11 л/100 км.
+        state: >
+          {% set l = states('sensor.vw_crafter_fuel_liters') | float(0) %}
+          {% set avg = states('sensor.vw_crafter_avg_l100') | float(0) %}
+          {% set rate = avg if avg > 3 else 11.0 %}
+          {{ (l / rate * 100) | round(0) }}
+        availability: >
+          {{ states('sensor.vw_crafter_fuel_liters') not in ['unknown','unavailable'] }}
+
+# -----------------------------------------------------------------------------
+#  Автоматизации
+# -----------------------------------------------------------------------------
+automation:
+  # ---------------------------------------------------------------------------
+  # 1. Трекер фургона. Создаёт device_tracker.furgon_crafter — он попадает
+  #    на карту, участвует в зонах и в истории перемещений.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_tracker
+    alias: "Фургон · Обновление трекера по GPS"
+    description: "Переносит координаты с ESPHome-устройства в device_tracker"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.vw_crafter_gps_lat
+      - trigger: time_pattern
+        minutes: "/5"          # страховка: обновляем не реже раза в 5 минут
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.vw_crafter_gps_fix
+        state: "on"
+    actions:
+      - action: device_tracker.see
+        data:
+          dev_id: furgon_crafter
+          host_name: "Фургон Crafter"
+          source_type: gps
+          gps:
+            - "{{ states('sensor.vw_crafter_gps_lat') | float }}"
+            - "{{ states('sensor.vw_crafter_gps_lon') | float }}"
+          gps_accuracy: >
+            {{ (states('sensor.vw_crafter_gps_hdop') | float(99) * 5) | round(0) }}
+          battery: 100
+
+  # ---------------------------------------------------------------------------
+  # 2. ТРЕВОГА: фургон поехал при выключенном зажигании.
+  #    Это либо эвакуатор, либо угон. Критическое уведомление на iPhone.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_theft_alert
+    alias: "Фургон · Движение без зажигания (тревога)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.vw_crafter_moving
+        to: "on"
+        for: "00:00:30"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.vw_crafter_ignition
+        state: "off"
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "🚨 Фургон движется без зажигания"
+          message: >
+            Скорость {{ states('sensor.vw_crafter_gps_speed') | float(0) | round(0) }} км/ч.
+            Координаты: {{ states('sensor.vw_crafter_gps_lat') }},
+            {{ states('sensor.vw_crafter_gps_lon') }}
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+            action_data:
+              latitude: "{{ states('sensor.vw_crafter_gps_lat') }}"
+              longitude: "{{ states('sensor.vw_crafter_gps_lon') }}"
+
+  # ---------------------------------------------------------------------------
+  # 3. Фургон покинул зону «Фургон» / вернулся.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_zone_leave
+    alias: "Фургон · Выехал со стоянки"
+    mode: single
+    triggers:
+      - trigger: zone
+        entity_id: device_tracker.furgon_crafter
+        zone: zone.furgon
+        event: leave
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "Фургон выехал"
+          message: "Фургон покинул зону стоянки в {{ now().strftime('%H:%M') }}"
+
+  - id: vw_crafter_zone_enter
+    alias: "Фургон · Вернулся на стоянку"
+    mode: single
+    triggers:
+      - trigger: zone
+        entity_id: device_tracker.furgon_crafter
+        zone: zone.furgon
+        event: enter
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "Фургон на месте"
+          message: "Фургон вернулся в зону стоянки в {{ now().strftime('%H:%M') }}"
+
+  # ---------------------------------------------------------------------------
+  # 4. Перегрев двигателя. Порог 105 °C — выше штатного рабочего диапазона
+  #    2.0 TDI (85-100 °C), но ниже точки закипания под давлением.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_overheat
+    alias: "Фургон · Перегрев двигателя"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.vw_crafter_coolant
+        above: 105
+        for: "00:00:20"
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "🌡 Перегрев двигателя"
+          message: "Температура ОЖ {{ states('sensor.vw_crafter_coolant') }} °C. Глушите двигатель."
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+
+  # ---------------------------------------------------------------------------
+  # 5. Низкий уровень топлива.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_low_fuel
+    alias: "Фургон · Мало топлива"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.vw_crafter_fuel_level
+        below: 15
+        for: "00:02:00"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.vw_crafter_engine_running
+        state: "on"
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "⛽ Мало топлива"
+          message: >
+            Осталось {{ states('sensor.vw_crafter_fuel_liters') | float(0) | round(0) }} л
+            (~{{ states('sensor.furgon_zapas_khoda') | int(0) }} км хода).
+
+  # ---------------------------------------------------------------------------
+  # 6. Появилась ошибка Check Engine.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_mil
+    alias: "Фургон · Загорелся Check Engine"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.vw_crafter_check_engine_mil
+        to: "on"
+    actions:
+      - action: button.press
+        target:
+          entity_id: button.vw_crafter_read_dtc     # сразу вычитываем коды
+      - delay: "00:00:05"
+      - action: notify.mobile_app_home
+        data:
+          title: "⚠️ Check Engine"
+          message: "Коды: {{ states('sensor.vw_crafter_dtc_list') }}"
+
+  # ---------------------------------------------------------------------------
+  # 7. Устройство пропало со связи (питание, предохранитель, зависание).
+  #    Режим 24/7 — значит молчание дольше 30 минут это уже неисправность.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_offline
+    alias: "Фургон · Телеметрия не отвечает"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.vw_crafter_home_assistant_api
+        to: "off"
+        for: "00:30:00"
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "Телеметрия фургона офлайн"
+          message: >
+            Устройство vw-crafter не выходит на связь более 30 минут.
+            Последнее известное место: {{ states('sensor.vw_crafter_park_lat') }},
+            {{ states('sensor.vw_crafter_park_lon') }}
+
+  # ---------------------------------------------------------------------------
+  # 8. Автоматическое выключение сниффера через 30 минут.
+  #    Сниффер сильно грузит лог — забыть его включённым легко.
+  # ---------------------------------------------------------------------------
+  - id: vw_crafter_sniffer_autooff
+    alias: "Фургон · Автовыключение сниффера"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id:
+          - switch.vw_crafter_can_sniffer
+          - switch.vw_crafter_can_sniffer_diff
+        to: "on"
+        for: "00:30:00"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id:
+            - switch.vw_crafter_can_sniffer
+            - switch.vw_crafter_can_sniffer_diff
+      - action: notify.mobile_app_home
+        data:
+          title: "Сниффер CAN выключен"
+          message: "Прошло 30 минут — сниффер отключён автоматически."

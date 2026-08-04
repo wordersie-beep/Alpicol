@@ -30,6 +30,17 @@
 #  4) НАГРУЗКА НА ШИНУ. Опрос строго последовательный (один запрос — ждём
 #     ответ — следующий). Пиковая интенсивность ~30 транзакций/с = ~60 кадров/с
 #     = менее 2 % загрузки шины 500 кбит/с. Заторов не возникает физически.
+#
+#  5) РЕЖИМ 24/7. Устройство НИКОГДА не уходит в сон. GPS, Wi-Fi и связь с
+#     Home Assistant работают круглосуточно, положение фургона доступно в любой
+#     момент — в том числе на стоянке с выключенным зажиганием.
+#     ВНИМАНИЕ ПО ПИТАНИЮ: при таком режиме питать устройство от контакта 16
+#     OBD-II (постоянный плюс СТАРТЕРНОЙ АКБ) НЕЛЬЗЯ — она сядет за 1-2 недели.
+#     Питание берётся от бытовой АКБ 190 А·ч, с OBD — только CAN-H, CAN-L и
+#     массу. Схема в README, раздел 1.
+#     Затихает только опрос CAN: при выключенном зажигании шина спит, и
+#     диспетчер сбрасывает темп до одного запроса в 10 с. Это защита ЭБУ и
+#     самого контроллера от ухода в bus-off, а не энергосбережение.
 # =============================================================================
 
 substitutions:
@@ -62,6 +73,7 @@ substitutions:
   uds_tick: "20ms"             # шаг диспетчера (не период опроса!)
   uds_timeout_ms: "150"        # ожидание ответа ЭБУ, мс
   bus_idle_ms: "60000"         # нет ответов дольше -> считаем зажигание выключенным
+  bus_map_size: "160"          # сколько различных CAN ID помнит сниффер
 
   # --- Калибровка расчётной передачи (об/мин на 1 км/ч) --------------------
   # Снимите "Трансмиссия · Передаточное отношение (Gear Ratio)" на каждой передаче
@@ -80,14 +92,19 @@ esphome:
   on_boot:
     - priority: -100
       then:
-        # Не даём уйти в сон, пока не оценили состояние шины.
-        - deep_sleep.prevent: sleep_ctl
         - light.turn_on:
             id: atom_led
             red: 0%
             green: 0%
             blue: 100%
             brightness: 25%
+        # Восстанавливаем координаты последней стоянки из флеш-памяти,
+        # чтобы место парковки было видно сразу после перезагрузки.
+        - lambda: |-
+            if (id(g_park_lat) != 0.0f || id(g_park_lon) != 0.0f) {
+              id(s_park_lat).publish_state(id(g_park_lat));
+              id(s_park_lon).publish_state(id(g_park_lon));
+            }
 
 esp32:
   board: m5stack-atom
@@ -113,8 +130,13 @@ logger:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-  power_save_mode: light
-  # В движении Wi-Fi недоступен — перезагрузки по этому поводу запрещены.
+  # Режим 24/7: энергосбережение Wi-Fi ОТКЛЮЧЕНО — так связь с Home Assistant
+  # держится стабильно и координаты доступны в любой момент без задержек.
+  # Питание берётся от бытовой АКБ 190 А·ч, экономить 40 мА смысла нет.
+  power_save_mode: none
+  fast_connect: true
+  # Сеть в фургоне может пропасть (Keenetic перезагружается, 4G просел) —
+  # перезагружаться из-за этого запрещено, GPS должен продолжать работу.
   reboot_timeout: 0s
   ap:
     ssid: "Crafter-CAN"
@@ -178,15 +200,12 @@ time:
     id: ha_time
 
 # -----------------------------------------------------------------------------
-#  Энергосбережение на стоянке.
-#  Разъём OBD-II на Crafter запитан ПОСТОЯННО от СТАРТЕРНОЙ АКБ (контакт 16).
-#  ATOM Lite + Wi-Fi ест ~110-130 мА => ~3 А·ч в сутки. Стартерная АКБ 95 А·ч
-#  сядет за 1-2 недели стоянки. Переключатель "Питание · Сон при стоянке (Sleep)"
-#  включает цикл: 30 с работы -> 15 мин глубокого сна.
+#  Компонент deep_sleep НАМЕРЕННО НЕ ИСПОЛЬЗУЕТСЯ.
+#  Требование: круглосуточная работа, координаты доступны в любой момент.
+#  Устройство всегда онлайн. Потребление ~110-130 мА = ~3 А·ч в сутки, что от
+#  бытового банка 190 А·ч составляет 1,6 % ёмкости — на бытовой АКБ это
+#  незаметно, на стартерной 95 А·ч было бы смертельно. Схема питания в README.
 # -----------------------------------------------------------------------------
-deep_sleep:
-  id: sleep_ctl
-  sleep_duration: 15min
 
 # =============================================================================
 #  CAN-ШИНА
@@ -521,9 +540,60 @@ canbus:
         then:
           - lambda: |-
               id(g_frame_cnt)++;
-              if (!id(sw_sniffer).state) return;
-              // Фильтр: не засоряем лог собственными диагностическими ответами
+
+              // Фильтр: собственные диагностические ответы (0x7xx) не изучаем.
               if ((can_id & 0x700) == 0x700) return;
+
+              // ---------- карта шины: ведётся всегда, пока есть место --------
+              // Нужна и для сниффера, и для кнопки «Показать карту шины»:
+              // после поездки видно полный список ID, которые вообще ходят
+              // по разъёму OBD. Это первое, что нужно знать для поиска
+              // кузовных сигналов.
+              int slot = -1;
+              for (size_t k = 0; k < id(g_map_ids).size(); k++)
+                if (id(g_map_ids)[k] == can_id) { slot = (int) k; break; }
+
+              if (slot < 0) {
+                if (id(g_map_ids).size() >= ${bus_map_size}) return;   // карта заполнена
+                id(g_map_ids).push_back(can_id);
+                id(g_map_cnt).push_back(0);
+                id(g_map_last).resize(id(g_map_ids).size() * 8, 0x00);
+                slot = (int) id(g_map_ids).size() - 1;
+                if (id(sw_sniffer).state || id(sw_sniffer_changes).state)
+                  ESP_LOGI("sniffer", "НОВЫЙ ID 0x%03X (всего в карте: %u)",
+                           (unsigned) can_id, (unsigned) id(g_map_ids).size());
+              }
+              id(g_map_cnt)[slot]++;
+
+              uint8_t *prev = &id(g_map_last)[slot * 8];
+              uint8_t diff[8] = {0};
+              bool changed = false;
+              for (size_t k = 0; k < 8; k++) {
+                uint8_t cur = (k < x.size()) ? x[k] : 0x00;
+                diff[k] = prev[k] ^ cur;            // битовая маска изменений
+                if (diff[k]) changed = true;
+                prev[k] = cur;
+              }
+
+              // ---------- режим «только изменения» ---------------------------
+              // Печатаем ТОЛЬКО изменившиеся кадры и сразу показываем, какие
+              // байты и биты изменились. Именно так ловятся двери и свет:
+              // открыли дверь -> в логе один кадр с маской вида 0x01.
+              if (id(sw_sniffer_changes).state) {
+                if (!changed) return;
+                char val[32] = {0}, msk[32] = {0};
+                size_t o1 = 0, o2 = 0;
+                for (size_t k = 0; k < x.size() && k < 8; k++) {
+                  o1 += snprintf(val + o1, sizeof(val) - o1, "%02X ", x[k]);
+                  o2 += snprintf(msk + o2, sizeof(msk) - o2, "%02X ", diff[k]);
+                }
+                ESP_LOGI("sniffer", "ID=0x%03X [ %s] изменились биты: [ %s]",
+                         (unsigned) can_id, val, msk);
+                return;
+              }
+
+              // ---------- обычный режим: полный дамп --------------------------
+              if (!id(sw_sniffer).state) return;
               char buf[32]; size_t o = 0;
               for (size_t k = 0; k < x.size() && o < sizeof(buf) - 4; k++)
                 o += snprintf(buf + o, sizeof(buf) - o, "%02X ", x[k]);
@@ -610,7 +680,7 @@ gps:
     name: "GPS · Высота (Alt)"
     id: s_alt
   speed:
-    name: "GPS · Скорость (GPS Speed)"
+    name: "GPS · Скорость (Speed)"
     id: s_gps_speed
   course:
     name: "GPS · Курс (Course)"
@@ -706,6 +776,33 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'
+
+  # --- GPS и стоянка (режим 24/7) -----------------------------------------
+  - id: g_last_fix_ms     # момент последней достоверной GPS-фиксации
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_park_lat        # координаты последней стоянки, переживают перезагрузку
+    type: float
+    restore_value: true
+    initial_value: '0.0'
+  - id: g_park_lon
+    type: float
+    restore_value: true
+    initial_value: '0.0'
+
+  # --- Карта шины для умного сниффера --------------------------------------
+  # Три параллельных вектора вместо std::map: не тянет лишних заголовков и
+  # предсказуем по памяти. Ограничение — ${bus_map_size} различных CAN ID.
+  - id: g_map_ids         # список встреченных CAN ID
+    type: std::vector<uint32_t>
+    restore_value: false
+  - id: g_map_cnt         # счётчик кадров по каждому ID
+    type: std::vector<uint32_t>
+    restore_value: false
+  - id: g_map_last        # последняя полезная нагрузка, по 8 байт на ID
+    type: std::vector<uint8_t>
+    restore_value: false
 
 # =============================================================================
 #  ДИСПЕТЧЕР ОПРОСА
@@ -919,7 +1016,21 @@ interval:
           float rpm = id(s_rpm).state;
           id(b_engine).publish_state(alive && !isnan(rpm) && rpm > 400.0f);
 
-      # Светодиод: синий = скан, зелёный = обмен идёт, красный = шина молчит
+          // --- GPS: возраст последней фиксации (работает 24/7) ---
+          if (id(b_gps_fix).state) id(g_last_fix_ms) = millis();
+          id(s_fix_age).publish_state((millis() - id(g_last_fix_ms)) / 1000.0f);
+
+          // --- Признак движения: по GPS или по CAN, что доступно ---
+          float gv = id(s_gps_speed).state;
+          float cv = id(s_speed).state;
+          bool moving = (!isnan(gv) && gv > 3.0f) || (alive && !isnan(cv) && cv > 3.0f);
+          id(b_moving).publish_state(moving);
+
+      # Светодиод (горит постоянно, устройство никогда не спит):
+      #   синий      — идёт сканирование PID/DID
+      #   зелёный    — зажигание включено, обмен по CAN идёт
+      #   бирюзовый  — стоянка, GPS ловит: штатный режим 24/7
+      #   красный    — нет ни CAN, ни GPS-фиксации (проверьте антенну/проводку)
       - if:
           condition:
             lambda: 'return id(g_scan_active);'
@@ -932,21 +1043,13 @@ interval:
                 then:
                   - light.turn_on: {id: atom_led, red: 0%, green: 100%, blue: 0%, brightness: 12%}
                 else:
-                  - light.turn_on: {id: atom_led, red: 100%, green: 0%, blue: 0%, brightness: 12%}
-
-  # --- Уход в сон на стоянке (защита стартерной АКБ) -----------------------
-  - interval: 30s
-    then:
-      - if:
-          condition:
-            and:
-              - switch.is_on: sw_sleep
-              - lambda: 'return (millis() - id(g_last_ok_ms)) > ${bus_idle_ms};'
-              - lambda: 'return millis() > 60000;'   # не спим первую минуту после старта
-          then:
-            - logger.log: "Шина молчит — уходим в глубокий сон на 15 минут"
-            - deep_sleep.allow: sleep_ctl
-            - deep_sleep.enter: sleep_ctl
+                  - if:
+                      condition:
+                        binary_sensor.is_on: b_gps_fix
+                      then:
+                        - light.turn_on: {id: atom_led, red: 0%, green: 70%, blue: 100%, brightness: 8%}
+                      else:
+                        - light.turn_on: {id: atom_led, red: 100%, green: 0%, blue: 0%, brightness: 12%}
 
 # =============================================================================
 #  ИНДИКАТОР (SK6812 на GPIO27 платы ATOM Lite)
@@ -1131,7 +1234,7 @@ sensor:
 
   - platform: template
     id: s_fuel_l100
-    name: "Топливо · Расход на 100 км (Fuel L100)"
+    name: "Топливо · Расход на сотню (Fuel L100)"
     # Расчётное: 100 * (л/ч) / (км/ч). Ниже 3 км/ч не определено.
     unit_of_measurement: "L/100km"
     icon: mdi:fuel
@@ -1169,7 +1272,7 @@ sensor:
   # Интегральный пробег: интегрируем км/ч по времени -> километры.
   - platform: integration
     id: s_trip_km
-    name: "Пробег · Накоплено по CAN (Trip)"
+    name: "Пробег · Накопленный (Trip)"
     sensor: s_speed
     time_unit: h
     integration_method: trapezoid
@@ -1280,7 +1383,7 @@ sensor:
 
   - platform: template
     id: s_dpf_t
-    name: "DPF · Температура (DPF Temp)"
+    name: "DPF · Температура фильтра (Temp)"
     # Вариант 1: OBD-II PID 0x7C (если ЭБУ поддерживает), X/10-40 °C
     # Вариант 2: UDS 0x22 DID 0x1044, 16 бит /10 - 273.1 °C | 5 с
     unit_of_measurement: "°C"
@@ -1343,7 +1446,7 @@ sensor:
 
   - platform: template
     id: s_voltage_bcm
-    name: "Бортсеть · Напряжение BCM (Volt BCM)"
+    name: "Бортсеть · Напряжение кузовного блока (Volt BCM)"
     # UDS 0x22 | CAN 0x710->0x77A | DID 0x2A07 | 16 бит /1000 + 4, В | 10 с
     unit_of_measurement: "V"
     device_class: voltage
@@ -1354,7 +1457,7 @@ sensor:
   # ------------------------- C. EGR ----------------------------------------
   - platform: template
     id: s_egr_cmd
-    name: "EGR · Заданное положение (EGR Cmd)"
+    name: "EGR · Заданное положение (Cmd)"
     # OBD-II | PID 0x2C | A*100/255, % | 2 с
     unit_of_measurement: "%"
     icon: mdi:pipe-valve
@@ -1364,7 +1467,7 @@ sensor:
 
   - platform: template
     id: s_egr_err
-    name: "EGR · Ошибка регулирования (EGR Error)"
+    name: "EGR · Ошибка регулирования (Error)"
     # OBD-II | PID 0x2D | (A*100/128)-100, % | 2 с
     unit_of_measurement: "%"
     icon: mdi:pipe-valve
@@ -1452,7 +1555,7 @@ sensor:
 
   - platform: template
     id: s_dist_mil
-    name: "Диагностика · Пробег с горящей MIL (Dist MIL)"
+    name: "Диагностика · Пробег с лампой (Dist MIL)"
     # OBD-II | PID 0x21 | (A*256)+B, км | 60 с
     unit_of_measurement: "km"
     device_class: distance
@@ -1481,7 +1584,7 @@ sensor:
 
   - platform: template
     id: s_can_fps
-    name: "CAN · Кадров в секунду (CAN FPS)"
+    name: "Шина · Кадров в секунду (CAN FPS)"
     # Служебное: счётчик всех принятых кадров шины (диагностика подключения).
     unit_of_measurement: "fps"
     icon: mdi:swap-horizontal
@@ -1492,15 +1595,60 @@ sensor:
 
   - platform: template
     id: s_uds_timeouts
-    name: "CAN · Таймаутов UDS (UDS Timeouts)"
+    name: "Шина · Таймаутов опроса (UDS Timeouts)"
     icon: mdi:timer-alert-outline
     accuracy_decimals: 0
     state_class: total_increasing
     entity_category: diagnostic
     update_interval: never
 
+  - platform: template
+    id: s_bus_ids
+    name: "Шина · Уникальных идентификаторов (Bus IDs)"
+    # Служебное: сколько различных CAN ID встречено на разъёме OBD.
+    # Если после поездки здесь 3-5 — на OBD только диагностика, кузовной
+    # шины нет. Если десятки — есть что реверсить.
+    icon: mdi:format-list-numbered
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return (float) id(g_map_ids).size();'
+
+  # ---------------------- F. GPS 24/7 И СТОЯНКА ----------------------------
+  - platform: template
+    id: s_fix_age
+    name: "GPS · Секунд с последней фиксации (Fix Age)"
+    # Служебное: если значение растёт — модуль потерял небо (гараж, тоннель)
+    # либо отвалилась антенна. Обновляется раз в секунду, круглосуточно.
+    unit_of_measurement: "s"
+    device_class: duration
+    icon: mdi:crosshairs-question
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: s_park_lat
+    name: "Стоянка · Широта (Park Lat)"
+    # Координаты фиксируются в момент выключения зажигания и хранятся во
+    # флеш-памяти: место стоянки видно даже после перезагрузки контроллера.
+    unit_of_measurement: "°"
+    icon: mdi:parking
+    accuracy_decimals: 6
+    update_interval: never
+
+  - platform: template
+    id: s_park_lon
+    name: "Стоянка · Долгота (Park Lon)"
+    unit_of_measurement: "°"
+    icon: mdi:parking
+    accuracy_decimals: 6
+    update_interval: never
+
   - platform: wifi_signal
-    name: "Wi-Fi · Уровень сигнала (RSSI)"
+    name: "Сеть · Уровень сигнала (RSSI)"
     update_interval: 60s
     entity_category: diagnostic
 
@@ -1518,6 +1666,25 @@ binary_sensor:
     # Расчётное: есть ли ответы ЭБУ за последние ${bus_idle_ms} мс.
     device_class: power
     icon: mdi:key-variant
+    on_release:
+      # Зажигание выключили — запоминаем, где фургон встал.
+      - lambda: |-
+          float la = id(s_lat).state, lo = id(s_lon).state;
+          if (!isnan(la) && !isnan(lo) && (la != 0.0f || lo != 0.0f)) {
+            id(g_park_lat) = la;
+            id(g_park_lon) = lo;
+            id(s_park_lat).publish_state(la);
+            id(s_park_lon).publish_state(lo);
+            ESP_LOGI("park", "Зафиксировано место стоянки: %.6f, %.6f", la, lo);
+          }
+
+  - platform: template
+    id: b_moving
+    name: "Автомобиль · В движении (Moving)"
+    # Расчётное: скорость по GPS > 3 км/ч ИЛИ скорость по CAN > 3 км/ч.
+    # Работает и с выключенным зажиганием (эвакуатор, угон) — только по GPS.
+    device_class: moving
+    icon: mdi:car-arrow-right
 
   - platform: template
     id: b_engine
@@ -1590,7 +1757,7 @@ binary_sensor:
     icon: mdi:arrow-right-bold
   - platform: template
     id: b_brake_light
-    name: "Свет · Стоп-сигнал (Brake Light)"
+    name: "Свет · Сигнал торможения (Brake Light)"
     icon: mdi:car-brake-alert
 
   - platform: template
@@ -1623,7 +1790,7 @@ binary_sensor:
 
   - platform: template
     id: b_gps_fix
-    name: "GPS · Фиксация (GPS Fix)"
+    name: "GPS · Фиксация (Fix)"
     # Расчётное: >= 4 спутников и HDOP < 5 (модуль AT6668, NMEA GGA/GSA).
     device_class: connectivity
     icon: mdi:crosshairs-gps
@@ -1642,7 +1809,7 @@ binary_sensor:
 text_sensor:
   - platform: template
     id: t_vin
-    name: "Автомобиль · VIN (VIN)"
+    name: "Автомобиль · VIN"
     # OBD-II режим 0x09 PID 0x02, многокадровый ответ ISO-TP (17 символов ASCII).
     icon: mdi:card-account-details-outline
     update_interval: never
@@ -1682,7 +1849,7 @@ text_sensor:
 
   - platform: template
     id: t_dpf_regen
-    name: "DPF · Статус регенерации (DPF Regen)"
+    name: "DPF · Статус регенерации (Regen)"
     # UDS 0x22, DID производителя. НЕ ЗАПОЛНЕНО для Crafter 2E — найдите DID
     # сканером и добавьте case в декодер (см. README).
     icon: mdi:air-filter
@@ -1708,7 +1875,7 @@ switch:
 
   - platform: template
     id: sw_vag_uds
-    name: "CAN · Опрос VAG UDS 0x22 (VAG UDS)"
+    name: "Опрос расширенных данных (VAG UDS)"
     icon: mdi:database-search
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -1736,13 +1903,14 @@ switch:
       - switch.turn_off: sw_unlock
 
   - platform: template
-    id: sw_sleep
-    name: "Питание · Сон при стоянке (Sleep)"
-    # ВКЛЮЧИТЕ, если устройство запитано от контакта 16 OBD (постоянный плюс
-    # от стартерной АКБ). Цикл: 15 мин сна -> проверка шины -> сон.
-    icon: mdi:sleep
+    id: sw_sniffer_changes
+    name: "CAN · Сниффер: только изменения (Sniffer Diff)"
+    # Умный режим сниффера: в лог попадают ТОЛЬКО кадры, у которых изменилась
+    # полезная нагрузка, с указанием изменившихся байтов и битовой маски.
+    # Именно так за минуты находятся двери и свет, а не за часы чтения дампа.
+    icon: mdi:delta
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: ALWAYS_OFF
     entity_category: config
 
 # =============================================================================
@@ -1751,7 +1919,7 @@ switch:
 number:
   - platform: template
     id: num_scan_from
-    name: "Сканер DID · Начало (Scan From)"
+    name: "Сканер · Начало диапазона (Scan From)"
     min_value: 0
     max_value: 65535
     step: 1
@@ -1764,7 +1932,7 @@ number:
 
   - platform: template
     id: num_scan_to
-    name: "Сканер DID · Конец (Scan To)"
+    name: "Сканер · Конец диапазона (Scan To)"
     min_value: 0
     max_value: 65535
     step: 1
@@ -1791,7 +1959,7 @@ button:
           id(g_manual_pending) = true;
 
   - platform: template
-    name: "Диагностика · Прочитать VIN (Read VIN)"
+    name: "Диагностика · Прочитать номер кузова (Read VIN)"
     # OBD-II режим 0x09 PID 0x02. Запрос: 02 09 02 -> многокадровый ответ 49 02 ...
     icon: mdi:card-account-details-outline
     on_press:
@@ -1802,7 +1970,7 @@ button:
           id(g_manual_pending) = true;
 
   - platform: template
-    name: "Диагностика · Стереть коды, режим 0x04 (Clear DTC 04)"
+    name: "Диагностика · Стереть коды OBD (Clear DTC 04)"
     # OBD-II режим 0x04 ClearDiagnosticInformation. Стирает коды И заморожённые
     # кадры, сбрасывает готовность мониторов. Требует разблокировки.
     icon: mdi:eraser
@@ -1819,7 +1987,7 @@ button:
           id(g_manual_pending) = true;
 
   - platform: template
-    name: "Диагностика · Стереть коды, UDS 0x14 (Clear DTC 14)"
+    name: "Диагностика · Стереть коды UDS (Clear DTC 14)"
     # UDS ClearDiagnosticInformation: 14 FF FF FF (все группы кодов).
     # Многим ЭБУ требуется расширенная сессия — сначала жмите кнопку
     # «Расширенная сессия (10 03)».
@@ -1837,7 +2005,7 @@ button:
           id(g_manual_pending) = true;
 
   - platform: template
-    name: "Диагностика · Расширенная сессия 10 03 (Ext Session)"
+    name: "Диагностика · Расширенная сессия (Ext Session)"
     # UDS DiagnosticSessionControl, extendedDiagnosticSession.
     icon: mdi:key-chain
     entity_category: config
@@ -1853,7 +2021,7 @@ button:
           id(g_manual_pending) = true;
 
   - platform: template
-    name: "Сервис · Показать поддерживаемые PID (Scan PIDs)"
+    name: "Сервис · Показать поддерживаемые (Scan PIDs)"
     # OBD-II PID 0x00/0x20/0x40/0x60/0x80 — битовые карты поддержки.
     # Результат печатается в лог тегом [uds].
     icon: mdi:format-list-checks
@@ -1882,7 +2050,7 @@ button:
           id(g_manual_pending) = true;
 
   - platform: template
-    name: "Сервис · Сканировать DID 0x22 (Scan DID)"
+    name: "Сервис · Сканировать идентификаторы (Scan DID)"
     # Перебирает DID из диапазона [Начало..Конец] и печатает в лог все,
     # на которые ЭБУ ответил положительно. ~30 DID/с.
     icon: mdi:radar
@@ -1900,6 +2068,39 @@ button:
     entity_category: config
     on_press:
       - lambda: 'id(g_scan_active) = false;'
+
+  - platform: template
+    name: "Сервис · Показать карту шины (Bus Map)"
+    # Печатает в лог все встреченные CAN ID с количеством кадров и последней
+    # полезной нагрузкой. Это отправная точка поиска кузовных сигналов:
+    # прокатились -> нажали -> получили полный список того, что ходит по OBD.
+    icon: mdi:table-search
+    entity_category: config
+    on_press:
+      - lambda: |-
+          ESP_LOGI("sniffer", "=== КАРТА ШИНЫ: %u уникальных ID ===",
+                   (unsigned) id(g_map_ids).size());
+          for (size_t k = 0; k < id(g_map_ids).size(); k++) {
+            char buf[32]; size_t o = 0;
+            for (size_t b = 0; b < 8 && o < sizeof(buf) - 4; b++)
+              o += snprintf(buf + o, sizeof(buf) - o, "%02X ", id(g_map_last)[k * 8 + b]);
+            ESP_LOGI("sniffer", "ID=0x%03X кадров=%u последний=[ %s]",
+                     (unsigned) id(g_map_ids)[k], (unsigned) id(g_map_cnt)[k], buf);
+          }
+          if (id(g_map_ids).size() <= 6)
+            ESP_LOGI("sniffer", "ID мало — похоже, на OBD выведена только "
+                                "диагностическая шина, кузовных сигналов нет");
+
+  - platform: template
+    name: "Сервис · Очистить карту шины (Bus Map Clear)"
+    icon: mdi:table-remove
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(g_map_ids).clear();
+          id(g_map_cnt).clear();
+          id(g_map_last).clear();
+          ESP_LOGI("sniffer", "Карта шины очищена");
 
   - platform: template
     name: "Сервис · Сбросить список неподдерживаемых (Reset Disabled)"
