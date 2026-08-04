@@ -20,7 +20,7 @@ import type { DeviceKind, FleetDevice, Tier } from './fleet';
 import type { PairedDevice } from './pairing';
 
 /** Human label for a protocol, for the chip under a device name. */
-const PROTOCOL_LABEL: Record<string, string> = {
+export const PROTOCOL_LABEL: Record<string, string> = {
   jbd: 'JBD',
   tdt: 'TDT',
   jk: 'JK',
@@ -57,8 +57,12 @@ function profileFor(kind: DeviceKind, protocol: string): Profile | undefined {
 }
 
 export interface LiveFleetOptions {
-  /** Builds the transport for a paired device. Injected so tests need no radio. */
-  createTransport: (paired: PairedDevice, driver: ProtocolDriver) => Transport;
+  /**
+   * Builds the transport for a paired device. Injected so tests need no radio,
+   * and optional because a build with no BLE stack has nothing to build one
+   * from — such a device is listed read-only rather than crashing the registry.
+   */
+  createTransport?: (paired: PairedDevice, driver: ProtocolDriver) => Transport;
   /** Signal strength last seen while scanning, keyed by platform handle. */
   rssi?: Record<string, number>;
   /** Which devices are currently connected. */
@@ -78,8 +82,10 @@ export function toFleetDevice(
   if (!driver) return null;
 
   const adapter = settingsAdapterFor(paired.protocol);
-  // Only offer settings when the driver's write support is actually verified.
-  const writable = adapter !== undefined && driver.capabilities.write;
+  // Only offer settings when the driver's write support is actually verified —
+  // and when there is a transport to carry them.
+  const writable =
+    adapter !== undefined && driver.capabilities.write && options.createTransport !== undefined;
 
   return {
     id: paired.deviceId,
@@ -94,7 +100,7 @@ export function toFleetDevice(
     connected: options.connected?.(paired.deviceId) ?? false,
     settings: writable
       ? {
-          transport: options.createTransport(paired, driver),
+          transport: options.createTransport!(paired, driver),
           adapter: adapter!,
           // Register addresses are only meaningful where the UI has a map for
           // them, which today means JBD.

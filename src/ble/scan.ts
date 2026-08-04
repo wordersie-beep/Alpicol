@@ -65,6 +65,8 @@ export interface ScanOptions {
   /** Stop automatically after this long. BLE scanning is expensive. */
   durationMs?: number;
   onFound?: (device: DiscoveredDevice) => void;
+  /** Stop early — a Stop button, or the scanner screen being left. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -88,7 +90,17 @@ export async function scanForDevices(options: ScanOptions = {}): Promise<Discove
   });
 
   try {
-    await new Promise((resolve) => setTimeout(resolve, durationMs));
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, durationMs);
+      options.signal?.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
   } finally {
     // Always stop: a scan left running flattens the battery it is measuring.
     await BleClient.stopLEScan().catch(() => undefined);

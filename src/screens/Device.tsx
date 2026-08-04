@@ -6,9 +6,12 @@
  * its own Configure button opened. Devices without cells (shunt, MPPT, DC-DC)
  * get the sections that apply to them instead of an empty battery layout.
  */
+import { useState } from 'react';
 import type { Route } from '../app/router';
 import { CellBars, CellSpread } from '../components/charts/CellBars';
 import { Sparkline } from '../components/charts/charts';
+import { Sheet } from '../components/ui/Sheet';
+import { useToast } from '../components/ui/Toast';
 import {
   Button,
   EmptyState,
@@ -24,7 +27,9 @@ import {
 import { useFormat } from '../i18n/format';
 import { deviceById, type FleetDevice } from '../state/fleet';
 import { useDeviceHealth } from '../state/health';
+import { forgetDevice, isPaired } from '../state/pairedFleet';
 import { HISTORY_V, useTelemetry } from '../state/telemetry';
+import { LinkPanel } from './parts/LinkStatus';
 
 export default function Device({ deviceId, go }: { deviceId: string; go: (r: Route) => void }) {
   const device = deviceById(deviceId);
@@ -71,6 +76,8 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
         </Pill>
       </header>
 
+      <LinkPanel device={device} index={1} />
+
       {!device.connected && (
         <Panel className="mt-3 flex items-start gap-2.5 p-3.5" index={1}>
           <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-warn" />
@@ -113,7 +120,10 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
           </>
         ) : (
           <div>
-            <p className="legend">{m.devices.models[device.id]}</p>
+            <p className="legend">
+              {m.devices.models[device.id] ??
+                m.devices.packSummary(m.scanner.chemistries[device.chemistry], device.cells)}
+            </p>
             <p className="mt-2 font-mono text-readout font-semibold">
               {device.kind === 'solar' ? f.watts(t.solarW) : f.ampsSigned(t.packA)}
             </p>
@@ -234,6 +244,67 @@ function DeviceActions({ device, go }: { device: FleetDevice; go: (r: Route) => 
           {m.device.readOnlyNote(device.protocolLabel)}
         </p>
       )}
+
+      <ForgetDevice device={device} go={go} />
     </div>
+  );
+}
+
+/**
+ * Forgetting a device.
+ *
+ * Only offered for devices the user actually paired — the demo fleet is not
+ * theirs to remove, and a "Forget" button that silently does nothing would be
+ * worse than no button. Destructive enough to confirm, reversible enough that
+ * the confirmation says so.
+ */
+function ForgetDevice({ device, go }: { device: FleetDevice; go: (r: Route) => void }) {
+  const m = useFormat().m;
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+
+  if (!isPaired(device.id)) return null;
+
+  const confirm = () => {
+    forgetDevice(device.id);
+    setAsking(false);
+    toast.show(m.device.forgetDone(device.name), 'info');
+    go({ name: 'devices' });
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setAsking(true)}
+        className="w-full rounded-control px-3.5 py-3 text-micro font-semibold text-alert transition duration-fast hover:bg-alert/10"
+      >
+        {m.device.forget}
+      </button>
+
+      <Sheet
+        open={asking}
+        onClose={() => setAsking(false)}
+        title={m.device.forgetTitle(device.name)}
+        description={m.device.forgetBody}
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" onClick={() => setAsking(false)}>
+              {m.common.cancel}
+            </Button>
+            {/* Wraps rather than clips: "Забыть устройство" is half again as
+                long as "Forget device". */}
+            <Button
+              variant="danger"
+              onClick={confirm}
+              data-autofocus
+              className="h-auto min-h-[2.75rem] whitespace-normal py-2 leading-snug"
+            >
+              {m.device.forgetConfirm}
+            </Button>
+          </div>
+        }
+      />
+    </>
   );
 }

@@ -141,6 +141,7 @@ export const ru: Messages = {
     missingBody:
       'VoltHelm находит рядом Bluetooth-устройства энергосистемы и сам определяет протокол. Ничего не выгружается — все данные остаются на этом устройстве.',
     missingCta: 'Найти устройства',
+    packSummary: (chemistry, cells) => `${chemistry} · ${cells}S`,
     models: {
       'wattcycle-314': 'LiFePO4 · 4S · 12 В',
       'rover-40': 'Renogy BT · солнечный контроллер',
@@ -189,6 +190,30 @@ export const ru: Messages = {
     notFoundTitle: 'Устройство не найдено',
     notFoundBody: 'Это устройство больше не связано с VoltHelm.',
     notFoundCta: 'К списку устройств',
+
+    forget: 'Забыть устройство',
+    forgetTitle: (device) => `Забыть «${device}»?`,
+    forgetBody:
+      'VoltHelm перестанет показывать это устройство и не будет к нему подключаться. Резервные копии его настроек сохранятся — если добавить устройство снова, всё вернётся.',
+    forgetConfirm: 'Забыть',
+    forgetDone: (device) => `Устройство «${device}» забыто`,
+  },
+
+  link: {
+    connected: 'Подключено',
+    connecting: 'Подключаемся…',
+    reconnecting: 'Восстанавливаем связь…',
+    disconnected: 'Нет подключения',
+    failed: 'Связи нет',
+    retryIn: (seconds) =>
+      `Следующая попытка через ${seconds} ${plural(seconds, 'секунду', 'секунды', 'секунд')}`,
+    attempt: (n) => `Попытка ${n}`,
+    failedBody: (device) =>
+      `VoltHelm перестал пытаться связаться с устройством «${device}». Проверьте, включено ли оно и находится ли в зоне действия, и попробуйте снова.`,
+    connect: 'Подключить',
+    disconnect: 'Отключить',
+    retry: 'Повторить',
+    statusLabel: 'Состояние подключения',
   },
 
   settings: {
@@ -310,6 +335,45 @@ export const ru: Messages = {
     waiting: 'Ждём устройства…',
     skip: 'Пропустить',
     privacy: 'Данные не покидают это устройство',
+
+    start: 'Начать поиск',
+    again: 'Искать снова',
+    stop: 'Остановить',
+    nothingTitle: 'Ничего не найдено',
+    nothingBody:
+      'Ни одно поддерживаемое устройство не ответило. Убедитесь, что оно включено, находится в нескольких метрах от телефона и не подключено к другому приложению.',
+    unavailableTitle: 'Bluetooth недоступен',
+    unavailableDisabled: 'Bluetooth выключен. Включите его и повторите поиск.',
+    unavailableDenied:
+      'У VoltHelm нет разрешения на Bluetooth. Выдайте его в системных настройках и повторите поиск.',
+    unavailableWeb:
+      'Эта версия работает в браузере, а он не может обращаться к Bluetooth-устройствам. Ниже — встроенный демонстрационный набор.',
+    demoNotice: 'Демонстрационные устройства — не реальное оборудование',
+    alreadyPaired: 'Уже добавлено',
+    add: 'Добавить',
+
+    pairTitle: (device) => `Добавить «${device}»`,
+    pairBody:
+      'VoltHelm сверяет настройки с профилем для конкретного типа устройства, поэтому сначала нужно указать, что это за прибор.',
+    kindLabel: 'Что это за устройство?',
+    kinds: {
+      battery: 'Батарея / BMS',
+      shunt: 'Монитор батареи',
+      solar: 'Солнечный контроллер',
+      dcdc: 'DC-DC зарядное',
+    },
+    chemistryLabel: 'Химия ячеек',
+    chemistryHint: 'От неё зависят пределы напряжения, за которые VoltHelm не даст выйти.',
+    chemistries: {
+      lifepo4: 'LiFePO₄',
+      liion: 'Li-ion (NMC)',
+      lto: 'LTO',
+    },
+    cellsLabel: 'Ячеек последовательно',
+    cellsHint: (nominal) => `Номинальное напряжение сборки ≈ ${nominal}`,
+    pairConfirm: 'Добавить устройство',
+    paired: (device) => `Устройство «${device}» добавлено`,
+    pairFailed: 'Эта сборка не умеет работать с таким устройством.',
   },
 
   prefs: {

@@ -24,6 +24,7 @@ import { useMessages } from "../i18n";
 import { type DeviceKind, type FleetDevice } from "../state/fleet";
 import { useFleet } from "../state/useFleet";
 import { useFleetHealth } from "../state/health";
+import { LinkPill } from "./parts/LinkStatus";
 import { SettingsButton } from "./parts/SettingsButton";
 
 const KIND_ICON: Record<DeviceKind, IconName> = {
@@ -99,7 +100,10 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
                     )}
                   </span>
                   <span className="mt-0.5 block text-micro leading-snug text-muted">
-                    {m.devices.models[d.id]}
+                    {/* The model catalogue only knows the reference devices;
+                        a real one is described by what pairing actually stored. */}
+                    {m.devices.models[d.id] ??
+                      m.devices.packSummary(m.scanner.chemistries[d.chemistry], d.cells)}
                   </span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-legend text-faint">
@@ -110,11 +114,16 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
                 </span>
 
                 <span className="flex shrink-0 flex-col items-end gap-1.5">
-                  {d.connected ? (
-                    <SignalBars rssi={d.rssi} />
-                  ) : (
-                    <Pill tone="neutral">{m.devices.offline}</Pill>
-                  )}
+                  <LinkPill
+                    deviceId={d.id}
+                    fallback={
+                      d.connected ? (
+                        <SignalBars rssi={d.rssi} />
+                      ) : (
+                        <Pill tone="neutral">{m.devices.offline}</Pill>
+                      )
+                    }
+                  />
                   <Icon name="chevron" size={16} className="text-faint" />
                 </span>
               </button>

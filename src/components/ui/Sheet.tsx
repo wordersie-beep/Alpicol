@@ -7,6 +7,7 @@
  * once, so no screen has to remember it.
  */
 import { useCallback, useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useMessages } from '../../i18n';
 import { pushOverlay } from './overlay';
 import { IconButton, Icon } from './primitives';
@@ -94,7 +95,19 @@ export function Sheet({
 
   if (!open) return null;
 
-  return (
+  /*
+   * Rendered into `document.body`, not in place.
+   *
+   * `position: fixed` is only relative to the viewport while no ancestor
+   * establishes a containing block — and the screen-entrance animation does:
+   * `.stagger > *` finishes at `transform: none`, which computes to the
+   * identity matrix `matrix(1, 0, 0, 1, 0, 0)`, and an identity transform
+   * counts. A sheet opened from inside a staggered block was being sized to
+   * that block (358 × 100 px) instead of the screen, leaving most of the page
+   * un-dimmed and interactive behind it. A portal makes it impossible for any
+   * caller to reintroduce that, wherever they mount a dialog from.
+   */
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
       <div
         className="absolute inset-0 animate-scrimIn bg-black/45 backdrop-blur-[2px]"
@@ -131,6 +144,7 @@ export function Sheet({
         {children && <div className="mt-4">{children}</div>}
         {footer && <div className="mt-5">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

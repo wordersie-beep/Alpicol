@@ -72,7 +72,7 @@ const T = {
   },
 };
 
-const seed = (locale, theme = 'light') => ({
+const seed = (locale, theme = 'light', extra = []) => ({
   storageState: {
     cookies: [],
     origins: [
@@ -81,11 +81,38 @@ const seed = (locale, theme = 'light') => ({
         localStorage: [
           { name: 'volthelm.locale', value: locale },
           { name: 'volthelm.theme', value: theme },
+          ...extra,
         ],
       },
     ],
   },
 });
+
+/**
+ * A device paired in an earlier session.
+ *
+ * Pairing itself needs a radio the browser does not have, but the *result* of
+ * pairing is plain storage — so seeding it is how the paired-device paths
+ * (forget, and the absence of any link state without a radio) become checkable
+ * here rather than only on hardware.
+ */
+const PAIRED = {
+  name: 'volthelm.paired',
+  value: JSON.stringify({
+    version: 1,
+    devices: [
+      {
+        deviceId: 'AA:BB:CC:DD:EE:FF',
+        name: 'WattCycle 314Ah',
+        protocol: 'jbd',
+        kind: 'battery',
+        chemistry: 'lifepo4',
+        cells: 4,
+        addedAt: 1,
+      },
+    ],
+  }),
+};
 
 async function withPage(name, fn, options = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, ...options });
@@ -383,6 +410,156 @@ await withPage(
   },
   { ...seed('ru'), locale: 'ru-RU' },
 );
+
+/* ================================================= paired real devices ===== */
+/*
+ * What a device the user actually paired can do — and, just as importantly,
+ * what the app refuses to claim about it in a browser, where there is no radio
+ * behind any of it.
+ */
+for (const [locale, words] of Object.entries({
+  ru: {
+    forget: 'Забыть устройство',
+    confirm: 'Забыть',
+    confirmTitle: /Забыть «WattCycle 314Ah»\?/,
+    kept: /Резервные копии/,
+    cancel: 'Отмена',
+    empty: /Устройства не подключены/i,
+    devicesHeading: 'Устройства',
+    connect: /^Подключить$/,
+  },
+  en: {
+    forget: 'Forget this device',
+    confirm: 'Forget',
+    confirmTitle: /Forget WattCycle 314Ah\?/,
+    kept: /backups are kept/,
+    cancel: 'Cancel',
+    empty: /No devices paired/i,
+    devicesHeading: 'Devices',
+    connect: /^Connect$/,
+  },
+})) {
+  await withPage(
+    `paired-${locale}`,
+    async (page) => {
+      await page.goto(`${BASE}/#/devices`);
+      await page.waitForTimeout(900);
+
+      // The simulation is gone: a real device replaces it rather than joining it.
+      const list = await page.locator('main').innerText();
+      check(
+        `${locale}: a paired device replaces the demo fleet`,
+        list.includes('WattCycle 314Ah') && !list.includes('SmartShunt'),
+      );
+
+      await page.goto(`${BASE}/#/device/AA:BB:CC:DD:EE:FF`);
+      await page.waitForTimeout(700);
+
+      // No radio in a browser, so there is no link to describe.
+      check(
+        `${locale}: no link state is claimed without a radio`,
+        (await page.getByRole('button', { name: words.connect }).count()) === 0,
+      );
+
+      const forget = page.getByRole('button', { name: words.forget });
+      check(`${locale}: a paired device can be forgotten`, await forget.isVisible());
+      await forget.click();
+      await page.waitForTimeout(400);
+
+      const dialog = page.getByRole('dialog');
+      check(`${locale}: forgetting asks first`, await dialog.isVisible());
+      const dialogText = await dialog.innerText();
+      check(`${locale}: the confirmation names the device`, words.confirmTitle.test(dialogText), dialogText);
+      check(`${locale}: it says the backups survive`, words.kept.test(dialogText), dialogText);
+
+      /*
+       * The scrim must cover the whole screen. It did not: the entrance
+       * animation leaves an identity transform on every staggered block, which
+       * still establishes a containing block for `position: fixed`, so a
+       * dialog opened from inside one was sized to that block — most of the
+       * page stayed bright and clickable behind a "modal".
+       */
+      const scrim = await page.evaluate(() => {
+        const overlay = document.querySelector('[role="dialog"]').parentElement;
+        const r = overlay.getBoundingClientRect();
+        return { w: r.width, h: r.height, vw: innerWidth, vh: innerHeight };
+      });
+      check(
+        `${locale}: the dialog covers the whole screen`,
+        scrim.w >= scrim.vw && scrim.h >= scrim.vh,
+        `${scrim.w}×${scrim.h} of ${scrim.vw}×${scrim.vh}`,
+      );
+
+      // Nothing may be clipped in the dialog on the narrowest phone.
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.waitForTimeout(300);
+      const clipped = await page.evaluate(() => {
+        const panel = document.querySelector('[role="dialog"]');
+        const bad = [];
+        for (const el of panel?.querySelectorAll('button, h2, p') ?? []) {
+          if (el.children.length > 0) continue;
+          const style = getComputedStyle(el);
+          if (style.overflow === 'visible' || !el.textContent?.trim()) continue;
+          if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
+            bad.push(el.textContent.trim().slice(0, 40));
+          }
+        }
+        return bad;
+      });
+      check(`${locale} @320px: the confirmation is not cut off`, clipped.length === 0, clipped.join(' / '));
+
+      await page.getByRole('button', { name: words.cancel }).click();
+      await page.waitForTimeout(400);
+      check(`${locale}: forgetting can be cancelled`, (await page.getByRole('dialog').count()) === 0);
+
+      await page.getByRole('button', { name: words.forget }).click();
+      await page.waitForTimeout(300);
+      await page.getByRole('dialog').getByRole('button', { name: words.confirm, exact: true }).click();
+      await page.waitForTimeout(800);
+
+      check(`${locale}: the empty state explains itself`, words.empty.test(await page.locator('main').innerText()));
+
+      /*
+       * Storage, not just the screen. Checked by device id, not by name: with
+       * nothing paired a browser falls back to the demonstration fleet, whose
+       * first device happens to share this one's product name — and that
+       * fallback is deliberate here and suppressed on a phone.
+       */
+      await page.reload();
+      await page.waitForTimeout(900);
+      await page.goto(`${BASE}/#/device/AA:BB:CC:DD:EE:FF`);
+      await page.waitForTimeout(800);
+      // The route resolves to the device list rather than opening a device that
+      // no longer exists.
+      check(
+        `${locale}: a forgotten device stays forgotten across a reload`,
+        await page.getByRole('heading', { name: words.devicesHeading, exact: true }).isVisible(),
+        await page.locator('main').innerText().then((x) => x.slice(0, 60)),
+      );
+    },
+    { ...seed(locale, 'light', [PAIRED]), locale: locale === 'ru' ? 'ru-RU' : 'en-GB' },
+  );
+}
+
+/* ================================================== scanner honesty ======== */
+for (const [locale, words] of Object.entries({
+  ru: { title: /Bluetooth недоступен/, demo: /Демонстрационные устройства/i },
+  en: { title: /Bluetooth is unavailable/, demo: /Demonstration devices/i },
+})) {
+  await withPage(
+    `scanner-${locale}`,
+    async (page) => {
+      await page.goto(`${BASE}/#/scan`);
+      await page.waitForTimeout(3200);
+      const text = await page.locator('main').innerText();
+      // A browser cannot reach Bluetooth, and the onboarding screen must not
+      // present four invented devices as discovered hardware.
+      check(`${locale}: the scanner admits it has no radio`, words.title.test(text), text.slice(0, 120));
+      check(`${locale}: the demo devices are labelled as such`, words.demo.test(text), text.slice(0, 120));
+    },
+    { ...seed(locale), locale: locale === 'ru' ? 'ru-RU' : 'en-GB' },
+  );
+}
 
 /* ========================================================= layout ========= */
 for (const locale of ['ru', 'en']) {

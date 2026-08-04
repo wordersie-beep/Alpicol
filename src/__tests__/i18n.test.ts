@@ -125,8 +125,11 @@ describe('no untranslated English in the Russian catalogue', () => {
     const strings: [string, string][] = [];
     collect(ru, 'ru', strings);
 
-    // Product names, protocol names, units and codes are legitimately Latin.
-    const ALLOWED = /^(ru\.(app\.name|locale\.tag|locale\.decimal|units\.|devices\.models\.|profiles\.))/;
+    // Product names, protocol names, units, codes and cell chemistries are
+    // legitimately Latin: Russian technical writing spells LiFePO₄ and Li-ion
+    // exactly the way English does, and transliterating them would be wrong.
+    const ALLOWED =
+      /^(ru\.(app\.name|locale\.tag|locale\.decimal|units\.|devices\.models\.|profiles\.|scanner\.chemistries\.))/;
     const offenders = strings.filter(([path, text]) => {
       if (ALLOWED.test(path)) return false;
       const letters = text.replace(/[^A-Za-zА-Яа-яЁё]/g, '');
@@ -151,7 +154,9 @@ describe('no untranslated English in the Russian catalogue', () => {
     const shared = ruStrings.filter(([path, text]) => {
       const original = enByPath.get(path);
       if (original === undefined || original !== text) return false;
-      // Identical is fine for units, codes, product names and short symbols.
+      // Identical is fine for units, codes, product names, cell chemistries
+      // and short symbols — all of them are spelled the same in both languages.
+      if (/^\.scanner\.chemistries\./.test(path)) return false;
       return /[A-Za-z]{6,}/.test(text) && !/^(VoltHelm|Renogy|Victron|LiFePO4)/.test(text);
     });
 

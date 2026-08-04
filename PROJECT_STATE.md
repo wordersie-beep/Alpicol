@@ -1,15 +1,20 @@
 # VoltHelm — Project State
 
-**Version:** 1.3.0 · **Date:** 2026-08-01
+**Version:** 1.4.0 · **Date:** 2026-08-04
 Phases 0–4 complete + audit/rebuild of the app layer (1.0.0) + full RU/EN
-localisation (1.1.0) + durable backups, native BLE prerequisites and the GATT
-transport layer (1.2.0).
+localisation (1.1.0) + durable backups and the GATT transport layer (1.2.0) +
+dynamic registry and honest empty states (1.3.0) + the live device path
+(1.4.0): scan, pair, connection lifecycle, forget.
 
-**Where the honest line is:** the transport layer and the device registry are
-written and unit-tested, but no live device has ever been connected — the
-scanner still fakes discovery. Screens say so: without Bluetooth the hero
-badge reads "Sample data" rather than "Live · 3 devices". Wiring live devices
-into the screens is the next step and needs hardware to verify.
+**Where the honest line is:** every path to a real device is now written and
+unit-tested — discovery, pairing, the connection state machine with backoff,
+per-device link state in the UI, and forgetting — but **no live device has ever
+been connected**. Nothing above the plugin boundary has met hardware. The app
+says so rather than implying otherwise: in a browser the scanner states that
+Bluetooth is unavailable and labels its list as a demonstration, the hero badge
+reads "Sample data", and no link state is claimed at all where there is no
+radio. Confirming the pairing sheet, the GATT exchange and the retry schedule
+against real hardware is the next step.
 
 TDT write, JK write and JBD password change remain blocked pending hardware.
 
@@ -21,13 +26,17 @@ MacBook: `npx cap open ios`). Web/PWA deploy target: Netlify (`netlify.toml` rea
 CSP + cache headers configured).
 
 ## Layout
-- `core/ble/` — `uuid.ts` (short → 128-bit normalisation), `gatt-transport.ts`
+- `core/ble/` — `uuid.ts` (short → 128-bit normalisation), `connection.ts`
+  (per-device lifecycle: states, jittered capped backoff, attempt limit,
+  deliberate disconnect is final; injected clock and `Connector`),
+  `gatt-transport.ts`
   (`Transport` over GATT: queued exchanges, per-exchange deadline, per-connection
   frame assembler, protocol unlock). Written against a four-method
   `GattPeripheral`, so it is testable without a radio.
 - `src/ble/` — the half that touches the plugin: `peripheral.ts`,
-  `availability.ts` (live vs demo), `scan.ts` (scan result → `detectProtocol`),
-  `useBleMode.ts`.
+  `availability.ts` (live vs demo), `scan.ts` (scan result → `detectProtocol`,
+  abortable), `connector.ts` (`Connector` over the plugin), `live.ts` (the one
+  place both radio seams are installed), `useBleMode.ts`.
 - `core/` — pure TS, zero UI deps. Unchanged in 1.0 apart from the `detect.ts` fix.
   `model.ts`, `detect.ts`, `protocols/{types,tdt,jbd,jk,victron-adv,renogy}.ts`,
   `crypto/aes.ts`, `settings.ts` (29-setting model incl. `charging` + snapshots +
@@ -47,17 +56,21 @@ CSP + cache headers configured).
   (React binding, kept separate so `fleet.ts` stays React-free), `pairing.ts`
   (paired devices that survive a restart, validated on read), `liveFleet.ts`
   (paired device → registry entry: adapter, profile, transport),
+  `pairedFleet.ts` (storage ⇄ registry: pair, forget, restore at launch),
+  `connections.ts` (link state for the whole app; silent without a radio),
   `settingsStore.ts` (shared reactive settings cache over the write pipeline),
   `health.ts` (audit derivation + scan progress), `telemetry.ts`, `theme.ts`.
 - `src/components/` — `ui/` (Panel, Button, Pill, Segmented, Switch, Sheet, Toast,
   Skeleton, EmptyState, Icon set), `charts/` (NetChart, HourBars, Sparkline,
   CellBars, BusRail).
-- `src/screens/` — Helm, Devices, Device, DeviceSettings, Health, Scanner,
-  Preferences (language + appearance + about).
-- `core/__tests__/` 164 tests · `src/__tests__/` 90 tests — **254 total**.
-- `tools/` — `shots.mjs` (every screen and state, both languages, both themes,
-  reduced-motion assertion), `verify.mjs` (175 functional checks across both
-  languages), `render-icons.mjs`.
+- `src/screens/` — Helm, Devices, Device, DeviceSettings, Health, Scanner
+  (live scan + demo body behind one shell), Preferences (language + appearance
+  + about); `parts/` — `LinkStatus.tsx` (link pill + panel), `PairSheet.tsx`
+  (what pairing must ask and what it must not guess), `SettingsButton.tsx`.
+- `core/__tests__/` 164 tests · `src/__tests__/` 136 tests — **300 total**.
+- `tools/` — `shots.mjs` (71 screenshots: every screen and state, both languages,
+  both themes, reduced-motion assertion), `verify.mjs` (208 functional checks
+  across both languages), `render-icons.mjs`.
 
 ## Key decisions
 - One file per protocol behind `ProtocolDriver`; settings write behind
@@ -132,26 +145,36 @@ CSP + cache headers configured).
 | *registry* | `detectProtocol` reaches all five | — | — | 7 ✅ |
 
 ## Verified this release
-`npm run verify` — typecheck clean, 254/254 tests, production build.
-`npm run e2e` — 182/182 functional checks against the real build in Chromium,
+`npm run verify` — typecheck clean, 300/300 tests, production build.
+`npm run e2e` — 208/208 functional checks against the real build in Chromium,
 covering both languages: navigation, drill-in, read-only and offline devices,
 write + confirm + rollback, single fix, apply-profile wizard, keyboard focus
 trapping, language auto-detection, runtime language switching, theme persistence,
-a full write → app restart → rollback cycle, and clipped-text/overflow checks at
+a full write → app restart → rollback cycle, the paired-device path (a real
+device replaces the demo fleet, no link state is claimed without a radio, forget
+asks first, can be cancelled, and survives a reload), the scanner's honesty
+banner, dialog-covers-the-viewport geometry, and clipped-text/overflow checks at
 four viewport widths.
-`npm run shots` — 59 screenshots (both languages × both themes × every screen and
-interactive state), no console errors, reduced-motion assertion passes.
-Entry chunk 86 kB (31 kB gz — both message catalogues), React vendor chunk 141 kB
-(45 kB gz), CSS 61 kB (21 kB gz).
+`npm run shots` — 71 screenshots (both languages × both themes × every screen and
+interactive state, including the paired device and the forget confirmation), no
+console errors, reduced-motion assertion passes.
+Entry chunk 120 kB (45 kB gz — both message catalogues plus the driver registry,
+which the launch-time fleet restore needs; the restore itself costs 12 kB / 4.8 kB
+gz and buys a correct first paint for a returning user), React vendor chunk 141 kB
+(45 kB gz), CSS 62 kB (22 kB gz).
 
 ## Open tasks (next: Phase 5 — automations + kiosk)
 0. JK write support: verify 0x99 register writes read-back on real JK hardware, then
    flip `capabilities.write`.
-1. **Wire the BLE layer into the UI.** Transport, scan mapping, permissions, the
-   dynamic registry, pairing persistence and every empty state now exist. What
-   remains: run a real scan from the Scanner screen, add a pair/forget flow, and
-   a connection lifecycle (connect, retry, reconnect, per-device state). Needs
-   hardware to verify.
+1. **Confirm the live path on hardware.** Everything is written and unit-tested:
+   real scan, pairing sheet, connection lifecycle with backoff, per-device link
+   state, forget. None of it has met a radio. What needs a device: that a scan
+   returns and identifies real advertisements; that `BleClient.connect` +
+   notifications produce a working `exchange()` per protocol; that the retry
+   schedule behaves on a BMS that sleeps; that the iOS permission prompt appears
+   where intended (scanner, not launch); and how the pairing sheet's Russian
+   layout holds on a real 320 px phone — the one screen the browser harness
+   cannot reach.
 2. **WattCycle bench** — verify TDT read constants via nRF Connect, capture vendor-app
    writes (PacketLogger) → fill TDT write registers → flip `capabilities.write`. Also
    verify JBD password registers → enable password change (banner already in UI).

@@ -8,7 +8,8 @@
  * they belong — Russian has three plural forms, English has two.
  */
 import type { SettingGroup, SettingId } from '../../core/settings';
-import type { ValidationCode } from '../../core/safety';
+import type { Chemistry, ValidationCode } from '../../core/safety';
+import type { DeviceKind } from '../state/fleet';
 
 export const en = {
   locale: {
@@ -138,6 +139,11 @@ export const en = {
     missingBody:
       'VoltHelm finds Bluetooth energy devices near you and identifies the protocol automatically. Nothing is uploaded — all data stays on this device.',
     missingCta: 'Scan for devices',
+    /**
+     * Subtitle for a device the catalogue has no marketing line for — which is
+     * every real one. Built from facts the app actually stored at pairing.
+     */
+    packSummary: (chemistry: string, cells: number) => `${chemistry} · ${cells}S`,
     models: {
       'wattcycle-314': 'LiFePO4 · 4S · 12 V',
       'rover-40': 'Renogy BT · solar charger',
@@ -184,6 +190,34 @@ export const en = {
     notFoundTitle: 'Device not found',
     notFoundBody: 'This device is no longer paired with VoltHelm.',
     notFoundCta: 'Back to devices',
+
+    forget: 'Forget this device',
+    forgetTitle: (device: string) => `Forget ${device}?`,
+    forgetBody:
+      'VoltHelm will stop showing this device and will not reconnect to it. Its settings backups are kept, so pairing it again restores everything.',
+    forgetConfirm: 'Forget',
+    forgetDone: (device: string) => `${device} has been forgotten`,
+  },
+
+  /**
+   * Link state. Only shown on a build that has a radio — a simulated device has
+   * no connection to describe, and saying "Reconnecting…" about one would be an
+   * invention.
+   */
+  link: {
+    connected: 'Connected',
+    connecting: 'Connecting…',
+    reconnecting: 'Reconnecting…',
+    disconnected: 'Not connected',
+    failed: 'Cannot be reached',
+    retryIn: (seconds: number) => `Next attempt in ${seconds} s`,
+    attempt: (n: number) => `Attempt ${n}`,
+    failedBody: (device: string) =>
+      `VoltHelm has stopped trying to reach ${device}. Check that it is powered up and within range, then try again.`,
+    connect: 'Connect',
+    disconnect: 'Disconnect',
+    retry: 'Try again',
+    statusLabel: 'Connection status',
   },
 
   settings: {
@@ -303,6 +337,47 @@ export const en = {
     waiting: 'Waiting for devices…',
     skip: 'Skip for now',
     privacy: 'Data never leaves this device',
+
+    /* ---- real scanning, on a build that has a radio ---- */
+    start: 'Start scanning',
+    again: 'Scan again',
+    stop: 'Stop',
+    nothingTitle: 'Nothing found',
+    nothingBody:
+      'No supported device answered. Make sure it is powered up, within a few metres, and not already connected to another phone or app.',
+    unavailableTitle: 'Bluetooth is unavailable',
+    unavailableDisabled: 'Bluetooth is switched off. Turn it on and scan again.',
+    unavailableDenied:
+      'VoltHelm has no permission to use Bluetooth. Grant it in your system settings, then scan again.',
+    unavailableWeb:
+      'This preview runs in a browser, which cannot reach Bluetooth devices. The list below is the built-in demonstration fleet.',
+    demoNotice: 'Demonstration devices — not real hardware',
+    alreadyPaired: 'Already added',
+    add: 'Add',
+
+    /* ---- pairing sheet ---- */
+    pairTitle: (device: string) => `Add ${device}`,
+    pairBody:
+      'VoltHelm measures settings against a profile for this kind of device, so it has to know what it is before it can judge anything.',
+    kindLabel: 'What is this device?',
+    kinds: {
+      battery: 'Battery / BMS',
+      shunt: 'Battery monitor',
+      solar: 'Solar charger',
+      dcdc: 'DC-DC charger',
+    } as Record<DeviceKind, string>,
+    chemistryLabel: 'Cell chemistry',
+    chemistryHint: 'This sets the voltage limits VoltHelm refuses to write past.',
+    chemistries: {
+      lifepo4: 'LiFePO₄',
+      liion: 'Li-ion (NMC)',
+      lto: 'LTO',
+    } as Record<Chemistry, string>,
+    cellsLabel: 'Cells in series',
+    cellsHint: (nominal: string) => `Nominal pack voltage ≈ ${nominal}`,
+    pairConfirm: 'Add device',
+    paired: (device: string) => `${device} added`,
+    pairFailed: 'This build cannot talk to that device.',
   },
 
   prefs: {

@@ -22,8 +22,32 @@ mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ executablePath: EXE, args: ['--no-sandbox'] });
 const errors = [];
 
+/**
+ * A device paired in an earlier session.
+ *
+ * Pairing needs a radio no browser has, but its *result* is plain storage — so
+ * seeding it is how the paired-device screens get photographed at all.
+ */
+const PAIRED = {
+  name: 'volthelm.paired',
+  value: JSON.stringify({
+    version: 1,
+    devices: [
+      {
+        deviceId: 'AA:BB:CC:DD:EE:FF',
+        name: 'WattCycle 314Ah',
+        protocol: 'jbd',
+        kind: 'battery',
+        chemistry: 'lifepo4',
+        cells: 4,
+        addedAt: 1,
+      },
+    ],
+  }),
+};
+
 /** Seeds the stored preferences before the app boots, so there is no flash. */
-const seed = (locale, theme) => ({
+const seed = (locale, theme, extra = []) => ({
   storageState: {
     cookies: [],
     origins: [
@@ -32,20 +56,21 @@ const seed = (locale, theme) => ({
         localStorage: [
           { name: 'volthelm.locale', value: locale },
           { name: 'volthelm.theme', value: theme },
+          ...extra,
         ],
       },
     ],
   },
 });
 
-async function session({ name, locale = 'en', theme = 'light', width = 390, height = 844, scale = 2, reducedMotion = 'no-preference' }) {
+async function session({ name, locale = 'en', theme = 'light', width = 390, height = 844, scale = 2, reducedMotion = 'no-preference', paired = false }) {
   const ctx = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: scale,
     colorScheme: theme === 'dark' ? 'dark' : 'light',
     reducedMotion,
     locale: locale === 'ru' ? 'ru-RU' : 'en-GB',
-    ...seed(locale, theme),
+    ...seed(locale, theme, paired ? [PAIRED] : []),
   });
   const page = await ctx.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${name}] ${m.text()}`));
@@ -147,6 +172,29 @@ for (const locale of LOCALES) {
   await shot(page, `24-helm-after-fix-${locale}`);
 
   await ctx.close();
+}
+
+/* ------------------------------------------------- paired real device ------ */
+for (const locale of LOCALES) {
+  for (const theme of ['light', 'dark']) {
+    const s = `${locale}-${theme}`;
+    const { ctx, page } = await session({ name: `paired-${s}`, locale, theme, paired: true });
+    const forget = locale === 'ru' ? 'Забыть устройство' : 'Forget this device';
+
+    await page.goto(`${BASE}/#/devices`);
+    await page.waitForTimeout(1100);
+    await shot(page, `40-paired-devices-${s}`);
+
+    await page.goto(`${BASE}/#/device/AA:BB:CC:DD:EE:FF`);
+    await page.waitForTimeout(1000);
+    await shot(page, `41-paired-device-${s}`, theme === 'light');
+
+    await page.getByRole('button', { name: forget }).click();
+    await page.waitForTimeout(500);
+    await shot(page, `42-forget-confirm-${s}`);
+
+    await ctx.close();
+  }
 }
 
 /* ------------------------------------------------------------ viewports ---- */
