@@ -1307,7 +1307,7 @@ sensor:
 
   - platform: template
     id: s_fuel_rate
-    name: "Топливо · Мгновенный расход, л/ч (Fuel Rate)"
+    name: "Топливо · Мгновенный расход в час (Fuel Rate)"
     # OBD-II | PID 0x5E | ((A*256)+B)/20 л/ч | 500 мс
     unit_of_measurement: "L/h"
     icon: mdi:fuel
