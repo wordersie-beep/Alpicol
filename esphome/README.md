@@ -12,7 +12,11 @@
 | [`homeassistant/dashboard-crafter.yaml`](../homeassistant/dashboard-crafter.yaml) | панель «Фургон» из 6 разделов |
 | [`docs/can-reference.md`](../docs/can-reference.md) | справочник сигналов: ID, байты, формулы, источники |
 | [`docs/audit-2026-08.md`](../docs/audit-2026-08.md) | отчёт ревизии: 18 найденных дефектов и как исправлены |
+| [`docs/brief.md`](../docs/brief.md) | техническое задание, все постановки |
+| [`docs/decisions.md`](../docs/decisions.md) | инженерные решения, обоснования и ограничения |
+| [`AUDIT-PACKAGE.md`](../AUDIT-PACKAGE.md) | **один файл для внешнего аудита**: задание, решения, проверки и весь код |
 | [`tools/check_all.py`](../tools/check_all.py) | все проверки одной командой |
+| [`tools/make_audit_package.py`](../tools/make_audit_package.py) | сборка сводного файла для аудита |
 | [`tools/check_lambdas.py`](../tools/check_lambdas.py) | проверка C++-логики без сборки прошивки |
 | [`tools/check_entities.py`](../tools/check_entities.py) | сверка entity_id прошивки с пакетом и панелью |
 
