@@ -126,6 +126,13 @@ automation:
       - condition: state
         entity_id: binary_sensor.vw_crafter_ignition
         state: "off"
+      # Если фургон стоял на охране, сообщение уже ушло по охранной ветке —
+      # второй раз не дублируем.
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: alarm_control_panel.signalizatsiia_furgon
+            state: "triggered"
     actions:
       - action: notify.mobile_app_home
         data:
@@ -144,8 +151,177 @@ automation:
               latitude: "{{ states('sensor.vw_crafter_gps_lat') }}"
               longitude: "{{ states('sensor.vw_crafter_gps_lon') }}"
 
+  # ===========================================================================
+  #  ОХРАНА
   # ---------------------------------------------------------------------------
-  # 3. Фургон покинул зону «Фургон» / вернулся.
+  #  Постановку/снятие делают ваши существующие автоматизации
+  #  (avto_postanovka_ushel, avto_postanovka_po_tishine_telefon_ne_doma,
+  #  avto_postanovka_vyshel_cherez_dver) — здесь они НЕ дублируются.
+  #  Этот блок добавляет панели «Сигнализация фургон» четыре новых источника
+  #  тревоги, которых у неё раньше не было:
+  #    • пробуждение бортовой сети (дверь, ключ, чужой сканер),
+  #    • включение зажигания,
+  #    • смещение с точки постановки более чем на 50 м (эвакуатор),
+  #    • движение по GPS.
+  #  Решение принимает само устройство — тревога сработает и запишется,
+  #  даже если Home Assistant, роутер или 4G недоступны.
+  # ===========================================================================
+
+  # 3.1 Синхронизация режима охраны: панель -> устройство.
+  - id: vw_crafter_arm_sync
+    alias: "Охрана · Синхронизация режима с фургоном"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: alarm_control_panel.signalizatsiia_furgon
+      # Устройство перезагрузилось / вернулось на связь — восстанавливаем режим.
+      - trigger: state
+        entity_id: binary_sensor.vw_crafter_home_assistant_api
+        to: "on"
+      # Страховка на случай пропущенных событий.
+      - trigger: time_pattern
+        minutes: "/5"
+    actions:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: alarm_control_panel.signalizatsiia_furgon
+                state:
+                  - armed_away
+                  - armed_home
+                  - armed_night
+                  - armed_vacation
+                  - triggered
+            sequence:
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.vw_crafter_armed
+        default:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.vw_crafter_armed
+
+  # 3.2 Тревога от фургона -> срабатывание панели.
+  - id: vw_crafter_alarm_trigger
+    alias: "Охрана · Тревога от фургона"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.vw_crafter_alarm
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: alarm_control_panel.signalizatsiia_furgon
+        state:
+          - armed_away
+          - armed_home
+          - armed_night
+          - armed_vacation
+      # Защита от ложной тревоги при вашем возвращении: если сработало только
+      # пробуждение шины (открыли дверь), а телефон уже дома — не поднимаем
+      # панель. Движение и смещение поднимают её всегда, независимо ни от чего.
+      - condition: or
+        conditions:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: sensor.vw_crafter_alarm_reason
+                state: "Разбужена бортовая сеть"
+          - condition: state
+            entity_id: device_tracker.c2_c3_f8_1e_df_1f
+            state: "not_home"
+    actions:
+      - action: alarm_control_panel.alarm_trigger
+        target:
+          entity_id: alarm_control_panel.signalizatsiia_furgon
+      - action: notify.mobile_app_home
+        data:
+          title: "🚨 ТРЕВОГА: фургон"
+          message: >
+            {{ states('sensor.vw_crafter_alarm_reason') }}.
+            Смещение {{ states('sensor.vw_crafter_park_dist') | int(0) }} м.
+            https://maps.google.com/?q={{ states('sensor.vw_crafter_gps_lat') }},{{ states('sensor.vw_crafter_gps_lon') }}
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+
+  # 3.3 Пока тревога держится — повторять каждые 5 минут с координатами.
+  - id: vw_crafter_alarm_repeat
+    alias: "Охрана · Повтор тревоги с координатами"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.vw_crafter_alarm
+        state: "on"
+      - condition: state
+        entity_id: alarm_control_panel.signalizatsiia_furgon
+        state: "triggered"
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "🚨 Фургон: тревога продолжается"
+          message: >
+            {{ states('sensor.vw_crafter_alarm_reason') }}.
+            Скорость {{ states('sensor.vw_crafter_gps_speed') | float(0) | round(0) }} км/ч,
+            удаление {{ states('sensor.vw_crafter_park_dist') | int(0) }} м.
+            https://maps.google.com/?q={{ states('sensor.vw_crafter_gps_lat') }},{{ states('sensor.vw_crafter_gps_lon') }}
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+
+  # 3.4 Сняли с охраны или сбросили панель — гасим защёлку на устройстве.
+  - id: vw_crafter_alarm_reset
+    alias: "Охрана · Сброс тревоги на устройстве"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: alarm_control_panel.signalizatsiia_furgon
+        to: "disarmed"
+      - trigger: state
+        entity_id: alarm_control_panel.signalizatsiia_furgon
+        from: "triggered"
+    actions:
+      - action: button.press
+        target:
+          entity_id: button.vw_crafter_alarm_reset
+
+  # 3.5 Фургон уехал, пока стоял на охране — отдельное сообщение с адресом.
+  - id: vw_crafter_armed_left_zone
+    alias: "Охрана · Фургон покинул зону под охраной"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.vw_crafter_park_dist
+        above: 300
+    conditions:
+      - condition: state
+        entity_id: switch.vw_crafter_armed
+        state: "on"
+    actions:
+      - action: notify.mobile_app_home
+        data:
+          title: "🚨 Фургон уехал с места стоянки"
+          message: >
+            Удаление {{ states('sensor.vw_crafter_park_dist') | int(0) }} м от точки постановки.
+            https://maps.google.com/?q={{ states('sensor.vw_crafter_gps_lat') }},{{ states('sensor.vw_crafter_gps_lon') }}
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+
+  # ---------------------------------------------------------------------------
+  # 4. Фургон покинул зону «Фургон» / вернулся.
   # ---------------------------------------------------------------------------
   - id: vw_crafter_zone_leave
     alias: "Фургон · Выехал со стоянки"

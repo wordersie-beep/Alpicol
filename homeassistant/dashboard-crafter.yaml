@@ -71,6 +71,85 @@ views:
             name: Версия прошивки
 
   # ---------------------------------------------------------------------------
+  - title: Охрана
+    path: guard
+    icon: mdi:shield-car
+    cards:
+      - type: alarm-panel
+        name: Сигнализация фургона
+        entity: alarm_control_panel.signalizatsiia_furgon
+        states:
+          - arm_away
+          - arm_home
+
+      - type: entities
+        title: Состояние охраны
+        entities:
+          - entity: switch.vw_crafter_armed
+            name: Фургон под охраной
+          - entity: binary_sensor.vw_crafter_alarm
+            name: Тревога
+          - entity: sensor.vw_crafter_alarm_reason
+            name: Причина
+          - entity: button.vw_crafter_alarm_reset
+            name: Сбросить тревогу
+
+      - type: entities
+        title: Источники тревоги
+        entities:
+          - entity: binary_sensor.vw_crafter_bus_wake
+            name: Разбужена бортовая сеть
+            secondary_info: last-changed
+          - entity: binary_sensor.vw_crafter_ignition
+            name: Включено зажигание
+            secondary_info: last-changed
+          - entity: binary_sensor.vw_crafter_displaced
+            name: Сдвинулся с места
+            secondary_info: last-changed
+          - entity: binary_sensor.vw_crafter_moving
+            name: Движение по GPS
+            secondary_info: last-changed
+          - type: divider
+          - entity: sensor.vw_crafter_park_dist
+            name: Удаление от точки постановки
+
+      - type: map
+        title: Где фургон сейчас
+        default_zoom: 15
+        hours_to_show: 12
+        entities:
+          - entity: sensor.furgon_mestopolozhenie
+          - entity: device_tracker.furgon_crafter
+
+      - type: markdown
+        content: >
+          ### Как это работает
+
+
+          Решение о тревоге принимает **само устройство в фургоне**. Оно
+          сработает и запишет причину, даже если Home Assistant выключен,
+          Keenetic перезагружается или пропал 4G — Home Assistant узнает
+          об этом, как только связь вернётся.
+
+
+          «Разбужена бортовая сеть» — самый чувствительный источник: на стоянке
+          шина Crafter спит, и любое вмешательство (открытая дверь, вставленный
+          ключ, чужой сканер в разъёме) её будит. Знать кузовные CAN-ID для
+          этого не нужно.
+
+
+          Постановка и снятие идут от вашей панели «Сигнализация фургон» —
+          существующие автоматизации автопостановки не тронуты.
+
+      - type: history-graph
+        title: История тревог за неделю
+        hours_to_show: 168
+        entities:
+          - binary_sensor.vw_crafter_alarm
+          - switch.vw_crafter_armed
+          - binary_sensor.vw_crafter_bus_wake
+
+  # ---------------------------------------------------------------------------
   - title: Двигатель
     path: engine
     icon: mdi:engine

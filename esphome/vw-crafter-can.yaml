@@ -75,6 +75,10 @@ substitutions:
   bus_idle_ms: "60000"         # нет ответов дольше -> считаем зажигание выключенным
   bus_map_size: "160"          # сколько различных CAN ID помнит сниффер
 
+  # --- Охрана --------------------------------------------------------------
+  park_radius_m: "50"          # смещение от точки постановки, при котором тревога
+  wake_hold_ms: "120000"       # сколько держать признак «шину разбудили», мс
+
   # --- Калибровка расчётной передачи (об/мин на 1 км/ч) --------------------
   # Снимите "Трансмиссия · Передаточное отношение (Gear Ratio)" на каждой передаче
   # и впишите сюда середины диапазонов. Значения ниже — стартовые.
@@ -540,6 +544,12 @@ canbus:
         then:
           - lambda: |-
               id(g_frame_cnt)++;
+              // Отметка для охраны: любой кадр = бортовая сеть жива.
+              // На стоянке шина Crafter засыпает; открытие двери, вставленный
+              // ключ или включение зажигания её будят — и мы это увидим,
+              // НЕ ЗНАЯ идентификаторов кузовных кадров. Главный охранный
+              // признак, не требующий реверс-инжиниринга.
+              id(g_last_frame_ms) = millis();
 
               // Фильтр: собственные диагностические ответы (0x7xx) не изучаем.
               if ((can_id & 0x700) == 0x700) return;
@@ -804,6 +814,24 @@ globals:
     type: std::vector<uint8_t>
     restore_value: false
 
+  # --- Охрана ---------------------------------------------------------------
+  - id: g_last_frame_ms   # момент последнего ЛЮБОГО кадра на шине
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_bus_silent      # предыдущее состояние: шина молчала
+    type: bool
+    restore_value: false
+    initial_value: 'true'
+  - id: g_wake_ms         # когда шину разбудили
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_blink           # фаза мигания светодиода в тревоге
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
 # =============================================================================
 #  ДИСПЕТЧЕР ОПРОСА
 #  Один запрос в эфире одновременно. Шаг 20 мс, но следующий запрос уходит
@@ -1026,6 +1054,49 @@ interval:
           bool moving = (!isnan(gv) && gv > 3.0f) || (alive && !isnan(cv) && cv > 3.0f);
           id(b_moving).publish_state(moving);
 
+          // ============ ОХРАНА ==================================================
+          // Вся логика считается НА УСТРОЙСТВЕ: тревога сработает, даже если
+          // Home Assistant выключен, роутер перезагружается или 4G пропал.
+
+          // --- Источник 1: пробуждение бортовой сети ---------------------------
+          bool silent = (millis() - id(g_last_frame_ms)) > ${bus_idle_ms};
+          if (id(g_bus_silent) && !silent) {          // молчала -> ожила
+            id(g_wake_ms) = millis();
+            id(b_bus_wake).publish_state(true);
+            ESP_LOGI("alarm", "Бортовая сеть проснулась");
+          }
+          id(g_bus_silent) = silent;
+          if (id(b_bus_wake).state && (millis() - id(g_wake_ms)) > ${wake_hold_ms})
+            id(b_bus_wake).publish_state(false);
+
+          // --- Источник 2: смещение от точки постановки на охрану --------------
+          // Равнопромежуточная проекция: на дистанциях в сотни метров ошибка
+          // меньше метра, а тригонометрии втрое меньше, чем в гаверсинусе.
+          float la = id(s_lat).state, lo = id(s_lon).state;
+          if (id(b_gps_fix).state && !isnan(la) && !isnan(lo) &&
+              (id(g_park_lat) != 0.0f || id(g_park_lon) != 0.0f)) {
+            float dlat = (la - id(g_park_lat)) * 110540.0f;
+            float dlon = (lo - id(g_park_lon)) * 111320.0f * cosf(la * 0.01745329f);
+            float dist = sqrtf(dlat * dlat + dlon * dlon);
+            id(s_park_dist).publish_state(dist);
+            id(b_displaced).publish_state(dist > ${park_radius_m});
+          }
+
+          // --- Постановка диагноза ---------------------------------------------
+          if (id(sw_armed).state && !id(b_alarm).state) {
+            const char *reason = nullptr;
+            if (moving)                     reason = "Движение по GPS";
+            else if (id(b_displaced).state) reason = "Смещение с места стоянки";
+            else if (alive)                 reason = "Включено зажигание";
+            else if (id(b_bus_wake).state)  reason = "Разбужена бортовая сеть";
+            if (reason != nullptr) {
+              id(b_alarm).publish_state(true);
+              id(t_alarm_reason).publish_state(std::string(reason));
+              ESP_LOGW("alarm", "ТРЕВОГА: %s", reason);
+            }
+          }
+          id(g_blink) = !id(g_blink);
+
       # Светодиод (горит постоянно, устройство никогда не спит):
       #   синий      — идёт сканирование PID/DID
       #   зелёный    — зажигание включено, обмен по CAN идёт
@@ -1033,10 +1104,22 @@ interval:
       #   красный    — нет ни CAN, ни GPS-фиксации (проверьте антенну/проводку)
       - if:
           condition:
-            lambda: 'return id(g_scan_active);'
+            binary_sensor.is_on: b_alarm
           then:
-            - light.turn_on: {id: atom_led, red: 0%, green: 0%, blue: 100%, brightness: 20%}
+            # Тревога — часто мигающий яркий красный, виден снаружи через стекло.
+            - light.turn_on:
+                id: atom_led
+                red: 100%
+                green: 0%
+                blue: 0%
+                brightness: !lambda 'return id(g_blink) ? 1.0f : 0.02f;'
           else:
+            - if:
+                condition:
+                  lambda: 'return id(g_scan_active);'
+                then:
+                  - light.turn_on: {id: atom_led, red: 0%, green: 0%, blue: 100%, brightness: 20%}
+                else:
             - if:
                 condition:
                   lambda: 'return (millis() - id(g_last_ok_ms)) < ${bus_idle_ms};'
@@ -1647,6 +1730,19 @@ sensor:
     accuracy_decimals: 6
     update_interval: never
 
+  - platform: template
+    id: s_park_dist
+    name: "Охрана · Смещение от точки (Park Dist)"
+    # Расстояние от точки постановки на охрану до текущих координат.
+    # Равнопромежуточная проекция: dlat*110540, dlon*111320*cos(lat).
+    # На сотнях метров ошибка меньше метра — для охраны более чем достаточно.
+    unit_of_measurement: "m"
+    device_class: distance
+    icon: mdi:map-marker-distance
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
   - platform: wifi_signal
     name: "Сеть · Уровень сигнала (RSSI)"
     update_interval: 60s
@@ -1685,6 +1781,36 @@ binary_sensor:
     # Работает и с выключенным зажиганием (эвакуатор, угон) — только по GPS.
     device_class: moving
     icon: mdi:car-arrow-right
+
+  # ------------------------- ОХРАНА ----------------------------------------
+  - platform: template
+    id: b_bus_wake
+    name: "Охрана · Разбужена бортовая сеть (Bus Wake)"
+    # Пассивный признак, НЕ требующий знания кузовных CAN-ID.
+    # На стоянке шина Crafter засыпает и кадров нет вообще. Открытие двери,
+    # вставленный ключ, включение зажигания, подключение чужого сканера —
+    # всё это будит шину, и кадры появляются. Признак держится
+    # ${wake_hold_ms} мс, затем гаснет сам.
+    device_class: problem
+    icon: mdi:sine-wave
+
+  - platform: template
+    id: b_displaced
+    name: "Охрана · Сдвинулся с места (Displaced)"
+    # Смещение от точки постановки больше ${park_radius_m} м.
+    # Ловит эвакуацию и буксировку, при которых скорость может быть ниже
+    # порога срабатывания «в движении».
+    device_class: problem
+    icon: mdi:map-marker-alert
+
+  - platform: template
+    id: b_alarm
+    name: "Охрана · Тревога (Alarm)"
+    # Защёлкивается на устройстве и держится до сброса кнопкой или снятием
+    # с охраны. Решение принимается ЛОКАЛЬНО: сработает, даже если Home
+    # Assistant выключен, роутер перезагружается или пропал 4G.
+    device_class: safety
+    icon: mdi:shield-alert
 
   - platform: template
     id: b_engine
@@ -1848,6 +1974,13 @@ text_sensor:
       return std::string(buf);
 
   - platform: template
+    id: t_alarm_reason
+    name: "Охрана · Причина тревоги (Alarm Reason)"
+    # Что именно сработало: движение, смещение, зажигание или пробуждение шины.
+    icon: mdi:shield-search
+    update_interval: never
+
+  - platform: template
     id: t_dpf_regen
     name: "DPF · Статус регенерации (Regen)"
     # UDS 0x22, DID производителя. НЕ ЗАПОЛНЕНО для Crafter 2E — найдите DID
@@ -1863,6 +1996,39 @@ text_sensor:
 #  ПЕРЕКЛЮЧАТЕЛИ
 # =============================================================================
 switch:
+  # ------------------------- ОХРАНА ----------------------------------------
+  - platform: template
+    id: sw_armed
+    name: "Охрана · Режим охраны (Armed)"
+    # Синхронизируется из Home Assistant с панелью «Сигнализация фургон»
+    # (пакет homeassistant/vw_crafter.yaml). Переживает потерю связи:
+    # решение о тревоге устройство принимает само.
+    # ВКЛЮЧЕНИЕ: текущие координаты становятся точкой отсчёта смещения,
+    # прошлая тревога сбрасывается.
+    icon: mdi:shield-lock
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: |-
+          float la = id(s_lat).state, lo = id(s_lon).state;
+          if (!isnan(la) && !isnan(lo) && (la != 0.0f || lo != 0.0f)) {
+            id(g_park_lat) = la;
+            id(g_park_lon) = lo;
+            id(s_park_lat).publish_state(la);
+            id(s_park_lon).publish_state(lo);
+          }
+          id(b_alarm).publish_state(false);
+          id(b_displaced).publish_state(false);
+          id(s_park_dist).publish_state(0.0f);
+          id(t_alarm_reason).publish_state("Охрана включена");
+          ESP_LOGI("alarm", "Охрана включена, точка отсчёта: %.6f, %.6f",
+                   id(g_park_lat), id(g_park_lon));
+    on_turn_off:
+      - lambda: |-
+          id(b_alarm).publish_state(false);
+          id(t_alarm_reason).publish_state("Охрана снята");
+          ESP_LOGI("alarm", "Охрана снята");
+
   - platform: template
     id: sw_sniffer
     name: "CAN · Сниффер, лог всех кадров (Sniffer)"
@@ -1947,6 +2113,19 @@ number:
 #  КНОПКИ
 # =============================================================================
 button:
+  - platform: template
+    name: "Охрана · Сбросить тревогу (Alarm Reset)"
+    # Гасит защёлкнутую тревогу, не снимая фургон с охраны.
+    icon: mdi:shield-refresh
+    on_press:
+      - lambda: |-
+          id(b_alarm).publish_state(false);
+          id(b_bus_wake).publish_state(false);
+          id(t_alarm_reason).publish_state(
+              id(sw_armed).state ? "Тревога сброшена, охрана активна"
+                                 : "Тревога сброшена");
+          ESP_LOGI("alarm", "Тревога сброшена вручную");
+
   - platform: template
     name: "Диагностика · Прочитать коды ошибок (Read DTC)"
     # OBD-II режим 0x03 (ReadStoredDTC). Запрос: 01 03 -> ответ 43 ...
