@@ -125,7 +125,7 @@ export function LinkPanel({ device, index }: { device: FleetDevice; index?: numb
 
       {status.state === 'failed' && (
         <p className="mt-2.5 flex items-start gap-2 text-micro leading-relaxed text-muted">
-          <Icon name="warning" size={15} className="mt-0.5 shrink-0 text-warn" />
+          <Icon name="warning" size={15} className="mt-0.5 shrink-0 text-warnText" />
           {m.link.failedBody(device.name)}
         </p>
       )}

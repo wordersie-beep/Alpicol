@@ -46,6 +46,32 @@
   }
 
   /**
+   * Extends a control's *tappable* area to Apple's 44 × 44 minimum without
+   * growing the control itself.
+   *
+   * The compact instrument look is deliberate — a 44 px gear icon next to a
+   * screen title would read as a button someone forgot to style. But a 32 px
+   * target is a real miss for a thumb in a moving van, which is the situation
+   * this app is used in. An invisible centred overlay resolves both: the plate
+   * stays small, the finger gets the whole area. Verified by hit-testing the
+   * corners in `tools/a11y.mjs`, not by trusting this class is present.
+   */
+  .tap {
+    position: relative;
+  }
+  .tap::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: 100%;
+    height: 100%;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /**
    * The one orchestrated moment: a staggered entrance on screen change.
    * Children set `style={{ '--i': n }}`; nothing else in the app animates on load.
    */

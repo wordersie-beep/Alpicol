@@ -24,7 +24,7 @@ export function SettingsButton({
       aria-label={m.prefs.openLabel}
       title={m.prefs.openLabel}
       className={cx(
-        'flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition duration-fast active:scale-90',
+        'tap flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition duration-fast active:scale-90',
         onHero
           ? 'bg-white/15 text-heroInk hover:bg-white/25'
           : 'bg-panel2 text-muted hover:text-ink',

@@ -1,7 +1,7 @@
 {
   "name": "volthelm",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
     "shots": "node tools/shots.mjs",
     "icons": "node tools/render-icons.mjs",
     "e2e": "node tools/verify.mjs",
+    "a11y": "node tools/a11y.mjs",
     "verify": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {

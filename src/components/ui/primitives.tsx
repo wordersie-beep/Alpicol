@@ -68,14 +68,14 @@ const VARIANT: Record<ButtonVariant, string> = {
   primary:
     'bg-accent text-accentInk hover:brightness-110 active:brightness-95 disabled:bg-panel2 disabled:text-faint',
   secondary: 'bg-panel2 text-ink hover:bg-line active:bg-lineStrong disabled:text-faint',
-  ghost: 'bg-transparent text-accent hover:bg-accent/10 disabled:text-faint',
+  ghost: 'bg-transparent text-accentText hover:bg-accent/10 disabled:text-faint',
   danger:
     'bg-alert text-white hover:brightness-110 active:brightness-95 disabled:bg-panel2 disabled:text-faint',
 };
 
 const SIZE: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-micro rounded-well',
-  md: 'h-10 px-4 text-body rounded-control',
+  sm: 'tap h-8 px-3 text-micro rounded-well',
+  md: 'tap h-10 px-4 text-body rounded-control',
   lg: 'h-12 px-5 text-title rounded-control',
 };
 
@@ -134,7 +134,7 @@ export function IconButton({
       type="button"
       aria-label={label}
       className={cx(
-        'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
+        'tap inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
         'bg-panel text-ink shadow-sm transition duration-fast hover:bg-panel2 active:scale-95',
         className,
       )}
@@ -151,11 +151,11 @@ export type Tone = 'neutral' | 'accent' | 'charge' | 'solar' | 'warn' | 'alert';
 
 const TONE: Record<Tone, string> = {
   neutral: 'text-muted bg-panel2',
-  accent: 'text-accent bg-accent/10',
-  charge: 'text-charge bg-charge/10',
-  solar: 'text-solar bg-solar/10',
-  warn: 'text-warn bg-warn/10',
-  alert: 'text-alert bg-alert/10',
+  accent: 'text-accentText bg-accent/10',
+  charge: 'text-chargeText bg-charge/10',
+  solar: 'text-solarText bg-solar/10',
+  warn: 'text-warnText bg-warn/10',
+  alert: 'text-alertText bg-alert/10',
 };
 
 export function Pill({
@@ -245,7 +245,7 @@ export function Segmented<T extends string>({
             aria-selected={selected}
             onClick={() => onChange(o.value)}
             className={cx(
-              'flex-1 rounded-well px-3 py-1.5 text-micro font-semibold transition duration-fast',
+              'tap flex-1 rounded-well px-3 py-1.5 text-micro font-semibold transition duration-fast',
               selected ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink',
             )}
           >
@@ -279,7 +279,7 @@ export function Switch({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'relative h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-fast disabled:opacity-45',
+        'tap h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-fast disabled:opacity-45',
         checked ? 'bg-charge' : 'bg-lineStrong',
       )}
     >

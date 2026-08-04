@@ -77,7 +77,7 @@ export function TabBar({
                 aria-label={count ? m.tabs.healthWithFindings(count) : label}
                 className={cx(
                   'flex w-full flex-col items-center gap-1 rounded-control px-1 py-1.5 transition-colors duration-fast',
-                  selected ? 'text-accent' : 'text-muted hover:text-ink',
+                  selected ? 'text-accentText' : 'text-muted hover:text-ink',
                 )}
               >
                 <span className="relative">

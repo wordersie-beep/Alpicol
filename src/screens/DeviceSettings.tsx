@@ -238,7 +238,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
 
       {/* --------------------------------------------------------- backup bar */}
       <Panel className="mt-3 flex items-center gap-3 p-3.5" index={2}>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-well bg-accent/10 text-accent">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-well bg-accent/10 text-accentText">
           <Icon name="rollback" size={16} />
         </span>
         <div className="min-w-0 flex-1">
@@ -247,7 +247,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
             {backup ? m.settings.backupLast(f.backupStamp(backup.ts)) : m.settings.backupNone}
           </p>
           {!backupStore.durable && (
-            <p className="mt-1 text-legend normal-case leading-snug text-warn">
+            <p className="mt-1 text-legend normal-case leading-snug text-warnText">
               {m.settings.backupNotDurable}
             </p>
           )}
@@ -266,7 +266,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
       {/* Expert-only warning — its own block, not a flex child of the card above */}
       {mode === 'expert' && device.protocol === 'jbd' && (
         <div
-          className="mt-3 flex items-start gap-2.5 rounded-control bg-warn/10 px-3.5 py-3 text-micro leading-relaxed text-warn"
+          className="mt-3 flex items-start gap-2.5 rounded-control bg-warn/10 px-3.5 py-3 text-micro leading-relaxed text-warnText"
           style={{ ['--i' as string]: 3 }}
           role="note"
         >
@@ -296,7 +296,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
               >
                 <div className="min-w-0">
                   <p className="text-meta font-semibold leading-snug">{label}</p>
-                  <p className={cx('text-micro font-semibold', on ? 'text-charge' : 'text-alert')}>
+                  <p className={cx('text-micro font-semibold', on ? 'text-chargeText' : 'text-alertText')}>
                     {on ? m.common.on : m.common.off}
                   </p>
                 </div>
@@ -321,7 +321,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
         </div>
       ) : state.status === 'error' ? (
         <Panel className="mt-3 p-4" index={5}>
-          <p className="text-body font-semibold text-alert">{m.settings.readErrorTitle}</p>
+          <p className="text-body font-semibold text-alertText">{m.settings.readErrorTitle}</p>
           <p className="mt-1 text-micro text-muted">{state.error}</p>
           <Button
             className="mt-3"
@@ -359,7 +359,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-meta font-semibold leading-snug">
                         {labelOf(spec.id)}
                         {spec.critical && (
-                          <span className="shrink-0 rounded bg-alert/10 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-alert">
+                          <span className="shrink-0 rounded bg-alert/10 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-alertText">
                             {m.settings.critical}
                           </span>
                         )}
@@ -402,7 +402,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                           <span
                             className={cx(
                               'font-mono text-title font-semibold',
-                              dirty && 'text-accent',
+                              dirty && 'text-accentText',
                             )}
                           >
                             {shown === undefined ? '—' : f.settingNumber(spec.id, shown)}
@@ -431,7 +431,7 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
                       </div>
 
                       {dirty && (
-                        <p className="mt-1.5 text-legend normal-case leading-snug text-accent">
+                        <p className="mt-1.5 text-legend normal-case leading-snug text-accentText">
                           {m.settings.notWritten(fmtValue(spec.id, current!))}
                         </p>
                       )}
@@ -478,8 +478,8 @@ function SettingsBody({ device, go }: { device: FleetDevice; go: (r: Route) => v
             <span className="text-muted line-through">
               {fmtValue(confirm.id, values[confirm.id]!)}
             </span>
-            <Icon name="becomes" size={16} className="shrink-0 text-accent" />
-            <span className="text-accent">{fmtValue(confirm.id, confirm.value)}</span>
+            <Icon name="becomes" size={16} className="shrink-0 text-accentText" />
+            <span className="text-accentText">{fmtValue(confirm.id, confirm.value)}</span>
           </div>
         )}
       </Sheet>
@@ -504,7 +504,7 @@ function StepButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="flex h-9 w-11 shrink-0 items-center justify-center rounded-well bg-panel2 text-ink transition duration-fast hover:bg-line active:scale-95 disabled:opacity-35"
+      className="tap flex h-9 w-11 shrink-0 items-center justify-center rounded-well bg-panel2 text-ink transition duration-fast hover:bg-line active:scale-95 disabled:opacity-35"
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden>
         <path d={direction > 0 ? 'M12 5v14M5 12h14' : 'M5 12h14'} />

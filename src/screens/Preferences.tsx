@@ -52,7 +52,7 @@ export default function Preferences({ go }: { go: (r: Route) => void }) {
 
       {demo && (
         <Panel className="mt-4 flex items-start gap-3 p-4" index={1}>
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-solar/15 text-solar">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-solar/15 text-solarText">
             <Icon name="warning" size={15} />
           </span>
           <div className="min-w-0">
@@ -143,7 +143,7 @@ function RadioGroup<T extends string>({
               <span
                 className={cx(
                   'block text-body font-semibold leading-snug',
-                  selected && 'text-accent',
+                  selected && 'text-accentText',
                 )}
               >
                 {option.label}
@@ -172,7 +172,7 @@ function Note({
 }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-charge/10 text-charge">
+      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-charge/10 text-chargeText">
         <Icon name={icon} size={15} />
       </span>
       <div className="min-w-0">

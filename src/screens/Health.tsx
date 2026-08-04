@@ -33,8 +33,8 @@ import { SettingsButton } from './parts/SettingsButton';
 
 /** Class names are written out in full — Tailwind cannot see interpolated ones. */
 const SEVERITY: Record<Severity, { tone: Tone; dot: string; text: string }> = {
-  danger: { tone: 'alert', dot: 'bg-alert', text: 'text-alert' },
-  warn: { tone: 'warn', dot: 'bg-warn', text: 'text-warn' },
+  danger: { tone: 'alert', dot: 'bg-alert', text: 'text-alertText' },
+  warn: { tone: 'warn', dot: 'bg-warn', text: 'text-warnText' },
   info: { tone: 'neutral', dot: 'bg-faint', text: 'text-muted' },
 };
 
@@ -219,14 +219,14 @@ export default function Health({ go }: { go: (r: Route) => void }) {
                   <span className="block font-medium">{label(finding.id)}</span>
                   <span className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-micro">
                     {finding.current !== undefined && (
-                      <span className="text-alert">{value(finding.id, finding.current)}</span>
+                      <span className="text-alertText">{value(finding.id, finding.current)}</span>
                     )}
                     <span className="text-muted">→</span>
-                    <span className="text-charge">
+                    <span className="text-chargeText">
                       {value(finding.id, finding.recommended)}
                     </span>
                     {done && (
-                      <span className={cx('font-bold', done.ok ? 'text-charge' : 'text-alert')}>
+                      <span className={cx('font-bold', done.ok ? 'text-chargeText' : 'text-alertText')}>
                         {done.ok ? '✓' : '✕'}
                       </span>
                     )}
@@ -271,7 +271,7 @@ function DeviceFindings({
           <button
             type="button"
             onClick={onOpenDevice}
-            className="flex items-center gap-1 text-left text-body font-semibold"
+            className="tap flex items-center gap-1 text-left text-body font-semibold"
           >
             {device.name}
             <Icon name="chevron" size={14} className="text-faint" />
@@ -337,9 +337,9 @@ function DeviceFindings({
                   <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 pl-[18px] font-mono text-meta">
                     {f.current !== undefined ? (
                       <>
-                        <span className="text-alert">{value(f.id, f.current)}</span>
+                        <span className="text-alertText">{value(f.id, f.current)}</span>
                         <span className="text-muted">→</span>
-                        <span className="text-charge">{value(f.id, f.recommended)}</span>
+                        <span className="text-chargeText">{value(f.id, f.recommended)}</span>
                       </>
                     ) : (
                       <span className="text-muted">

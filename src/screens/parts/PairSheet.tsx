@@ -103,7 +103,7 @@ export function PairSheet({
                   onClick={() => setKind(k)}
                   className={cx(
                     'flex items-center justify-between gap-2 rounded-control px-3.5 py-2.5 text-left text-micro font-semibold leading-snug transition duration-fast',
-                    kind === k ? 'bg-accent/10 text-accent' : 'bg-panel2 text-ink hover:bg-line',
+                    kind === k ? 'bg-accent/10 text-accentText' : 'bg-panel2 text-ink hover:bg-line',
                   )}
                 >
                   {m.scanner.kinds[k]}

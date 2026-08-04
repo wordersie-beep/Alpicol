@@ -80,7 +80,7 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
 
       {!device.connected && (
         <Panel className="mt-3 flex items-start gap-2.5 p-3.5" index={1}>
-          <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-warn" />
+          <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-warnText" />
           <p className="text-micro leading-relaxed text-muted">{m.device.staleWarning}</p>
         </Panel>
       )}
@@ -139,12 +139,12 @@ export default function Device({ deviceId, go }: { deviceId: string; go: (r: Rou
             {
               k: m.device.current,
               v: f.ampsSigned(t.packA),
-              tone: charging ? 'text-charge' : 'text-warn',
+              tone: charging ? 'text-chargeText' : 'text-warnText',
             },
             {
               k: m.device.power,
               v: f.wattsSigned(packW),
-              tone: charging ? 'text-charge' : 'text-warn',
+              tone: charging ? 'text-chargeText' : 'text-warnText',
             },
           ].map((x) => (
             <div key={x.k} className="min-w-0">
@@ -216,7 +216,7 @@ function DeviceActions({ device, go }: { device: FleetDevice; go: (r: Route) => 
           onClick={() => go({ name: 'health' })}
           className="panel flex w-full items-center gap-3 p-3.5 text-left transition duration-fast hover:shadow-lift active:scale-[.99]"
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warn/10 text-warn">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warn/10 text-warnText">
             <Icon name="warning" size={16} />
           </span>
           <span className="min-w-0 flex-1 text-micro leading-snug">
@@ -277,7 +277,7 @@ function ForgetDevice({ device, go }: { device: FleetDevice; go: (r: Route) => v
       <button
         type="button"
         onClick={() => setAsking(true)}
-        className="w-full rounded-control px-3.5 py-3 text-micro font-semibold text-alert transition duration-fast hover:bg-alert/10"
+        className="w-full rounded-control px-3.5 py-3 text-micro font-semibold text-alertText transition duration-fast hover:bg-alert/10"
       >
         {m.device.forget}
       </button>

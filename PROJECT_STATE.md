@@ -1,10 +1,11 @@
 # VoltHelm — Project State
 
-**Version:** 1.4.0 · **Date:** 2026-08-04
+**Version:** 1.5.0 · **Date:** 2026-08-04
 Phases 0–4 complete + audit/rebuild of the app layer (1.0.0) + full RU/EN
 localisation (1.1.0) + durable backups and the GATT transport layer (1.2.0) +
 dynamic registry and honest empty states (1.3.0) + the live device path
-(1.4.0): scan, pair, connection lifecycle, forget.
+(1.4.0): scan, pair, connection lifecycle, forget + WCAG AA accessibility
+(1.5.0): contrast, tap targets, names, headings, focus.
 
 **Where the honest line is:** every path to a real device is now written and
 unit-tested — discovery, pairing, the connection state machine with backoff,
@@ -51,7 +52,11 @@ CSP + cache headers configured).
   instrument formatting). Messages are a typed object of strings and functions;
   `ru` is typed as `Messages`, so a missing translation is a compile error.
 - `src/design/tokens.css` — all colour/elevation/motion tokens, light + dark, as CSS
-  custom properties in `R G B` form so Tailwind alpha modifiers work.
+  custom properties in `R G B` form so Tailwind alpha modifiers work. Each
+  semantic colour exists twice: the plain token is a **fill** (bus rail,
+  progress bar, chip tint, icon), the `-text` token is the same hue taken to
+  ≥ 4.5:1 as **text**, including over its own 10% tint. One value cannot do
+  both jobs without either unreadable numbers or a muddy panel.
 - `src/state/` — `fleet.ts` (**the** device registry, observable), `useFleet.ts`
   (React binding, kept separate so `fleet.ts` stays React-free), `pairing.ts`
   (paired devices that survive a restart, validated on read), `liveFleet.ts`
@@ -70,7 +75,9 @@ CSP + cache headers configured).
 - `core/__tests__/` 164 tests · `src/__tests__/` 136 tests — **300 total**.
 - `tools/` — `shots.mjs` (71 screenshots: every screen and state, both languages,
   both themes, reduced-motion assertion), `verify.mjs` (208 functional checks
-  across both languages), `render-icons.mjs`.
+  across both languages), `a11y.mjs` (202 accessibility checks: tap targets by
+  hit-testing, WCAG AA contrast against composited backgrounds, accessible
+  names, heading order, keyboard focus visibility), `render-icons.mjs`.
 
 ## Key decisions
 - One file per protocol behind `ProtocolDriver`; settings write behind
@@ -91,6 +98,12 @@ CSP + cache headers configured).
   wildmountainfarms/solarthing (E-register map). Voltage setpoints raw = 0.1 V;
   setpoints editable only with battery type = User (5) — audit flags presets. Renogy
   read-back is a genuine re-read; the Modbus 0x06 echo is ignored.
+- **Accessibility is measured, not asserted.** Tap targets are checked by
+  probing `elementFromPoint` at the corners of a 44 × 44 box after scrolling the
+  control into view — a `.tap` class is not evidence that its overlay works, and
+  hit-testing also catches two extended targets overlapping. Contrast is
+  computed against the *composited* background, because a token at 10% alpha
+  over a panel is a real pattern here. Disabled controls are exempt.
 - Profiles are curated, NOT AI (v1). Every profile value must pass `validateWrite`
   against the profile itself (`profileSelfCheck`, unit-tested). Audit severities:
   danger (outside chemistry walls) / warn (deviates) / info (unreadable).
@@ -155,6 +168,10 @@ device replaces the demo fleet, no link state is claimed without a radio, forget
 asks first, can be cancelled, and survives a reload), the scanner's honesty
 banner, dialog-covers-the-viewport geometry, and clipped-text/overflow checks at
 four viewport widths.
+`npm run a11y` — 202/202 accessibility checks: every tap target reachable at
+44 × 44, WCAG AA contrast in both themes, an accessible name on every control,
+one h1 per screen with no skipped levels, and a visible focus ring at every
+keyboard stop. The first run of this harness found 80 violations.
 `npm run shots` — 71 screenshots (both languages × both themes × every screen and
 interactive state, including the paired device and the forget confirmation), no
 console errors, reduced-motion assertion passes.
@@ -193,6 +210,7 @@ gz and buys a correct first paint for a returning user), React vendor chunk 141 
 npm run verify                          # typecheck + tests + build
 npx vite preview --port 4173 &
 npm run e2e                             # functional checks
+npm run a11y                            # accessibility checks
 npm run shots                           # screenshots (shots/)
 npm run icons                           # re-render icons from SVG
 npx cap sync                            # push build into ios/ and android/

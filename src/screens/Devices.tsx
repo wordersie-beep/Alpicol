@@ -94,7 +94,7 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
                       {d.name}
                     </span>
                     {findings > 0 && (
-                      <span className="shrink-0 rounded-full bg-warn/10 px-1.5 font-mono text-legend font-bold text-warn">
+                      <span className="shrink-0 rounded-full bg-warn/10 px-1.5 font-mono text-legend font-bold text-warnText">
                         {findings}
                       </span>
                     )}
@@ -148,7 +148,7 @@ export default function Devices({ go }: { go: (r: Route) => void }) {
               <button
                 type="button"
                 onClick={() => go({ name: "scan" })}
-                className="mt-2.5 inline-flex items-center gap-1 text-micro font-semibold text-accent"
+                className="tap mt-2.5 inline-flex items-center gap-1 text-micro font-semibold text-accentText"
               >
                 {m.devices.missingCta}
                 <Icon name="chevron" size={13} />

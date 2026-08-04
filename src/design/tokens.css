@@ -18,17 +18,37 @@
   --vh-line-strong: 203 213 225;
 
   /* ---- ink --------------------------------------------------------------- */
+  /*
+   * Three levels, all of them readable. `muted` clears 7:1 and `faint` clears
+   * 4.6:1 against the worst surface they sit on (the recessed well), which
+   * keeps the hierarchy legible without letting the quietest level slide into
+   * decoration — the old faint grey measured 2.6:1, unreadable in daylight.
+   */
   --vh-ink: 16 23 31;
-  --vh-ink-muted: 100 116 139;
-  --vh-ink-faint: 148 163 184;
+  --vh-ink-muted: 70 81 97;
+  --vh-ink-faint: 90 109 136;
 
   /* ---- brand + semantics ------------------------------------------------- */
+  /*
+   * Each semantic colour comes in two forms, and the split is the point: the
+   * plain token is a **fill** (bus rail, progress bar, chip tint, icon), the
+   * `-text` token is the same hue taken dark enough to clear 4.5:1 as **text**
+   * — including on its own 10% tint, which is how the pills are built.
+   * Forcing one value to do both jobs meant either unreadable numbers or a
+   * muddy instrument panel; this way the panel stays vivid and the readouts
+   * stay readable.
+   */
   --vh-accent: 31 111 235; /* helm blue */
-  --vh-accent-ink: 255 255 255; /* text on accent */
+  --vh-accent-ink: 255 255 255; /* text ON accent */
+  --vh-accent-text: 18 92 207; /* accent AS text */
   --vh-charge: 14 159 110; /* energy in */
+  --vh-charge-text: 10 113 78;
   --vh-solar: 242 160 12; /* sun */
+  --vh-solar-text: 136 90 7;
   --vh-warn: 217 119 6;
+  --vh-warn-text: 150 82 4;
   --vh-alert: 224 65 63; /* trip / danger */
+  --vh-alert-text: 190 33 31;
 
   /* hero — deep instrument navy, not the generic bright-blue card */
   --vh-hero-from: 12 34 60;
@@ -62,15 +82,25 @@
   --vh-line-strong: 51 67 87;
 
   --vh-ink: 232 238 246;
-  --vh-ink-muted: 148 163 184;
-  --vh-ink-faint: 100 116 139;
+  --vh-ink-muted: 163 176 194;
+  --vh-ink-faint: 127 142 163;
 
+  /*
+   * Bright-on-dark clears AA almost everywhere already, so only the blue needs
+   * lifting; the rest point at their fill value rather than inventing a second
+   * colour that would read as a different one.
+   */
   --vh-accent: 75 147 255;
   --vh-accent-ink: 6 13 22;
+  --vh-accent-text: 83 152 255;
   --vh-charge: 34 197 138;
+  --vh-charge-text: 34 197 138;
   --vh-solar: 251 175 40;
+  --vh-solar-text: 251 175 40;
   --vh-warn: 245 158 11;
+  --vh-warn-text: 245 158 11;
   --vh-alert: 248 113 111;
+  --vh-alert-text: 248 113 111;
 
   --vh-hero-from: 9 24 42;
   --vh-hero-to: 17 44 76;

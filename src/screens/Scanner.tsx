@@ -100,7 +100,7 @@ function ScannerShell({
     <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-5 pb-8 pt-safe">
       <header className="text-center">
         <p className="text-title font-bold tracking-tight">
-          Volt<span className="text-accent">Helm</span>
+          Volt<span className="text-accentText">Helm</span>
         </p>
         {/* The tagline is two clauses in both languages; balance keeps the
             line break from landing mid-phrase in Russian. */}
@@ -354,7 +354,7 @@ function DemoScan({
             <button
               type="button"
               onClick={() => go({ name: 'helm' })}
-              className="mt-3 w-full text-micro font-semibold text-muted"
+              className="tap mt-3 w-full py-2 text-micro font-semibold text-muted"
             >
               {m.scanner.skip}
             </button>

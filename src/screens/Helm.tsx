@@ -82,7 +82,7 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
     return (
       <div className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 pb-safe pt-safe">
         <div className="panel p-6 text-center">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accentText">
             <Icon name="battery" size={24} />
           </span>
           <EmptyState
@@ -167,6 +167,10 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
               <p
                 className={cx(
                   "font-mono text-readout font-semibold",
+                  // The vivid fill token, not the readable-on-light one: the
+                  // hero is deep navy in both themes, so the value that reads
+                  // best here is the bright green, and the darkened text
+                  // variant would vanish into the background.
                   charging ? "text-charge" : "text-heroInk",
                 )}
               >
@@ -202,10 +206,10 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
               !badge.loaded
                 ? "bg-panel2 text-muted"
                 : badge.danger
-                  ? "bg-alert/10 text-alert"
+                  ? "bg-alert/10 text-alertText"
                   : badge.total
-                    ? "bg-warn/10 text-warn"
-                    : "bg-charge/10 text-charge",
+                    ? "bg-warn/10 text-warnText"
+                    : "bg-charge/10 text-chargeText",
             )}
           >
             <Icon name="health" />
@@ -225,8 +229,8 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
               className={cx(
                 "shrink-0 rounded-full px-2 py-0.5 font-mono text-meta font-semibold",
                 badge.danger
-                  ? "bg-alert/10 text-alert"
-                  : "bg-warn/10 text-warn",
+                  ? "bg-alert/10 text-alertText"
+                  : "bg-warn/10 text-warnText",
               )}
             >
               {badge.total}
@@ -283,13 +287,13 @@ export default function Helm({ go }: { go: (r: Route) => void }) {
           />
 
           <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-meta">
-            <Icon name="bolt" size={13} className="text-charge" />
-            <span className="font-mono font-semibold text-charge">
+            <Icon name="bolt" size={13} className="text-chargeText" />
+            <span className="font-mono font-semibold text-chargeText">
               {f.kwh(t.yieldWh)}
             </span>
             <span className="text-muted">{m.helm.energyIn}</span>
             <span className="mx-0.5 text-faint">−</span>
-            <span className="font-mono font-semibold text-warn">
+            <span className="font-mono font-semibold text-warnText">
               {f.kwh(t.consumedWh)}
             </span>
             <span className="text-muted">{m.helm.energyOut}</span>

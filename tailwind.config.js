@@ -23,6 +23,13 @@ export default {
         solar: c('solar'),
         warn: c('warn'),
         alert: c('alert'),
+        // Same hues, taken to a readable contrast. Use these whenever the
+        // colour carries *text*; the plain token is for fills.
+        accentText: c('accent-text'),
+        chargeText: c('charge-text'),
+        solarText: c('solar-text'),
+        warnText: c('warn-text'),
+        alertText: c('alert-text'),
         heroInk: c('hero-ink'),
       },
       fontFamily: {

@@ -63,7 +63,7 @@ export const CellBars = memo(function CellBars({
 
             <span className="w-8 shrink-0 text-right">
               {isBalancing && (
-                <span className="font-mono text-legend text-solar" title="Balancing this cell">
+                <span className="font-mono text-legend text-solarText" title="Balancing this cell">
                   BAL
                 </span>
               )}
@@ -79,7 +79,7 @@ export const CellBars = memo(function CellBars({
 export function CellSpread({ cells }: { cells: readonly number[] }) {
   if (cells.length === 0) return null;
   const deltaMv = Math.round((Math.max(...cells) - Math.min(...cells)) * 1000);
-  const tone = deltaMv > 30 ? 'text-warn bg-warn/10' : 'text-charge bg-charge/10';
+  const tone = deltaMv > 30 ? 'text-warnText bg-warn/10' : 'text-chargeText bg-charge/10';
   return (
     <span className={cx('rounded-well px-2 py-0.5 font-mono text-micro font-semibold', tone)}>
       Δ {deltaMv} mV
