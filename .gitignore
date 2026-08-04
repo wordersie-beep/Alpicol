@@ -1,0 +1,16 @@
+# Секреты ESPHome — в репозитории только шаблон secrets.yaml.example
+secrets.yaml
+
+# Каталоги сборки ESPHome
+.esphome/
+*.bin
+*.elf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Служебное
+.DS_Store

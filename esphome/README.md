@@ -7,8 +7,20 @@
 | Файл | Назначение |
 |---|---|
 | [`esphome/vw-crafter-can.yaml`](vw-crafter-can.yaml) | прошивка ESPHome, 119 сущностей, охрана на борту |
+| [`esphome/secrets.yaml.example`](secrets.yaml.example) | шаблон секретов |
 | [`homeassistant/vw_crafter.yaml`](../homeassistant/vw_crafter.yaml) | пакет HA: трекер, охрана, 14 автоматизаций |
 | [`homeassistant/dashboard-crafter.yaml`](../homeassistant/dashboard-crafter.yaml) | панель «Фургон» из 6 разделов |
+| [`docs/can-reference.md`](../docs/can-reference.md) | справочник сигналов: ID, байты, формулы, источники |
+| [`tools/check_lambdas.py`](../tools/check_lambdas.py) | проверка C++-логики без сборки прошивки |
+| [`tools/check_entities.py`](../tools/check_entities.py) | сверка entity_id прошивки с пакетом и панелью |
+
+### Проверка после правок
+
+```bash
+esphome config esphome/vw-crafter-can.yaml   # схема YAML
+python3 tools/check_lambdas.py esphome/vw-crafter-can.yaml   # C++ внутри лямбд
+python3 tools/check_entities.py                              # entity_id
+```
 
 **Проверено:**
 `esphome config` → *Configuration is valid* (ESPHome 2026.6.5);
