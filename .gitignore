@@ -3,3 +3,6 @@ dist/
 *.log
 *.tsbuildinfo
 .DS_Store
+
+# Versioned release archives — build artefacts that duplicate the whole tree.
+*.zip
