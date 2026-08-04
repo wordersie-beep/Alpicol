@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__HA__ha_search",
+      "mcp__HA__ha_get_state",
+      "mcp__HA__ha_get_integration",
+      "mcp__HA__ha_eval_template",
+      "mcp__HA__ha_get_logs",
+      "mcp__HA__ha_config_get_automation",
+      "mcp__HA__ha_get_overview",
+      "mcp__HA__ha_get_entity",
+      "mcp__HA__ha_get_skill_guide",
+      "mcp__HA__ha_config_get_dashboard",
+      "mcp__HA__ha_config_get_script",
+      "mcp__HA__ha_config_get_scene",
+      "mcp__HA__ha_get_device",
+      "mcp__HA__ha_get_history",
+      "mcp__HA__ha_list_services",
+      "mcp__HA__ha_list_floors_areas",
+      "mcp__HA__ha_get_automation_traces",
+      "mcp__HA__ha_get_system_health",
+      "mcp__HA__ha_get_addon",
+      "ReadMcpResourceTool"
+    ]
+  }
+}
