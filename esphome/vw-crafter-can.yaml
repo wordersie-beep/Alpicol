@@ -1,0 +1,1914 @@
+# =============================================================================
+#  VW Crafter (2E, 2013, 2.0 TDI CKTB) -> Home Assistant
+#  ESPHome-конфигурация: M5Stack ATOM Lite + ATOM CANBus Base (CA-IS3050G)
+#                        + GPS-модуль AT6668/ATGM336H на Grove-порту
+# -----------------------------------------------------------------------------
+#  Автор конфигурации: сгенерировано для фургона-кемпера Олексия.
+#  Все имена сущностей — на русском (требование проекта).
+#
+#  ВАЖНО — прочитайте README.md рядом с этим файлом перед прошивкой.
+#  Ключевые инженерные факты, на которых построена конфигурация:
+#
+#  1) ШИНА. На разъёме OBD-II (контакты 6 = CAN-H, 14 = CAN-L) Crafter 2E
+#     выдаёт диагностическую CAN-шину 500 кбит/с, 11-битные идентификаторы
+#     (ISO 15765-4). Всё, что читается ГАРАНТИРОВАННО, читается активным
+#     опросом: OBD-II режим 0x01 и UDS-сервис 0x22 (запрос 0x7E0 -> ответ 0x7E8).
+#
+#  2) ШИРОКОВЕЩАНИЕ. Публично проверяемой DBC-базы широковещательных кадров
+#     для Crafter 2E (шасси Mercedes-Benz Sprinter W906) НЕ СУЩЕСТВУЕТ.
+#     Кузовные сигналы (двери, свет, ремни, ручник, руль) на этой платформе
+#     живут на отдельной кузовной шине и, скорее всего, НЕ выведены на OBD.
+#     Поэтому все кузовные датчики ниже реализованы как каркас с включаемым
+#     сниффером: вы находите реальные ID своим фургоном, вписываете их в
+#     блок "ШИРОКОВЕЩАТЕЛЬНЫЕ КАДРЫ" и получаете рабочие сущности.
+#     Ничего выдуманного в конфигурацию не подставлено.
+#
+#  3) САМОНАСТРОЙКА. Диспетчер опроса автоматически ОТКЛЮЧАЕТ любой PID/DID,
+#     на который ЭБУ трижды ответил отрицательно (NRC 0x11/0x12/0x31).
+#     Поэтому "лишние" параметры не грузят шину и не засоряют лог.
+#
+#  4) НАГРУЗКА НА ШИНУ. Опрос строго последовательный (один запрос — ждём
+#     ответ — следующий). Пиковая интенсивность ~30 транзакций/с = ~60 кадров/с
+#     = менее 2 % загрузки шины 500 кбит/с. Заторов не возникает физически.
+# =============================================================================
+
+substitutions:
+  device_name: "vw-crafter"
+  friendly_name: "VW Crafter"
+
+  # --- Распиновка ---------------------------------------------------------
+  # ATOM CANBus Base (SKU K057, CA-IS3050G) подключается к нижнему разъёму
+  # ATOM Lite. Официальная карта выводов M5Stack:
+  #   ATOM GPIO22 -> CAN_TX,  ATOM GPIO19 -> CAN_RX,  5V, GND
+  can_tx_pin: "GPIO22"
+  can_rx_pin: "GPIO19"
+
+  # ВНИМАНИЕ: у ATOM Lite ОДИН нижний разъём под Base. CANBus Base и GPS Base
+  # физически конфликтуют (GPS Base тоже занимает GPIO22). Поэтому GPS
+  # подключается 4-контактным кабелем HY2.0 в Grove-порт ATOM Lite:
+  #   Grove pin 3 -> GPIO26,  Grove pin 4 -> GPIO32,  плюс 5V и GND.
+  # Если NMEA-строк нет — поменяйте эти два значения местами.
+  gps_tx_pin: "GPIO32"   # ESP -> GPS RX (нужен только для настройки модуля)
+  gps_rx_pin: "GPIO26"   # ESP <- GPS TX (обязателен)
+  gps_baud: "9600"       # AT6558/AT6668 по умолчанию 9600; Atomic GPS v2.0 — 115200
+
+  # --- Параметры автомобиля ------------------------------------------------
+  tank_capacity_l: "75"        # паспортный объём бака Crafter CR35, л
+  obd_req_id: "0x7E0"          # физический адрес ЭБУ двигателя (запрос)
+  obd_resp_id: "0x7E8"         # ответ ЭБУ двигателя
+  can_bitrate: "500KBPS"       # ISO 15765-4: 500 кбит/с, 11 бит
+
+  # --- Тайминги диспетчера -------------------------------------------------
+  uds_tick: "20ms"             # шаг диспетчера (не период опроса!)
+  uds_timeout_ms: "150"        # ожидание ответа ЭБУ, мс
+  bus_idle_ms: "60000"         # нет ответов дольше -> считаем зажигание выключенным
+
+  # --- Калибровка расчётной передачи (об/мин на 1 км/ч) --------------------
+  # Снимите "Трансмиссия · Передаточное отношение (Gear Ratio)" на каждой передаче
+  # и впишите сюда середины диапазонов. Значения ниже — стартовые.
+  gear1_ratio: "95"
+  gear2_ratio: "54"
+  gear3_ratio: "35"
+  gear4_ratio: "25"
+  gear5_ratio: "20"
+  gear6_ratio: "16"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "Телеметрия VW Crafter 2E по CAN/OBD-II + GPS"
+  on_boot:
+    - priority: -100
+      then:
+        # Не даём уйти в сон, пока не оценили состояние шины.
+        - deep_sleep.prevent: sleep_ctl
+        - light.turn_on:
+            id: atom_led
+            red: 0%
+            green: 0%
+            blue: 100%
+            brightness: 25%
+
+esp32:
+  board: m5stack-atom
+  framework:
+    type: esp-idf
+
+# -----------------------------------------------------------------------------
+#  Логирование
+#  КРИТИЧНО: компонент canbus печатает ESP_LOGD на КАЖДЫЙ принятый кадр.
+#  На нагруженной шине это кладёт устройство. Поэтому глобальный уровень INFO,
+#  а сам компонент придушен до WARN. Собственные сообщения идут тегами
+#  "uds" / "sniffer" / "dtc" на уровне INFO и остаются видимыми.
+# -----------------------------------------------------------------------------
+logger:
+  level: INFO
+  logs:
+    canbus: WARN
+    esp32_can: WARN
+    sensor: WARN
+    text_sensor: WARN
+    binary_sensor: WARN
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: light
+  # В движении Wi-Fi недоступен — перезагрузки по этому поводу запрещены.
+  reboot_timeout: 0s
+  ap:
+    ssid: "Crafter-CAN"
+    password: !secret ap_password
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret api_key
+  # Устройство подолгу без сети — не перезагружаться из-за отсутствия HA.
+  reboot_timeout: 0s
+
+  actions:
+    # ------------------------------------------------------------------
+    # Универсальная отправка произвольного CAN-кадра из Home Assistant.
+    # Вызов: action: esphome.vw_crafter_send_can_frame
+    #        data: {can_id: 1792, payload: [2, 1, 12, 0, 0, 0, 0, 0]}
+    # Работает ТОЛЬКО при включённом переключателе
+    # "CAN · Разблокировать опасные команды (Unlock)".
+    # ------------------------------------------------------------------
+    - action: send_can_frame
+      variables:
+        can_id: int
+        payload: int[]
+      then:
+        - lambda: |-
+            if (!id(sw_unlock).state) {
+              ESP_LOGW("can", "Отправка кадра заблокирована: включите 'Разблокировать опасные команды'");
+              return;
+            }
+            std::vector<uint8_t> d;
+            for (auto v : payload) d.push_back((uint8_t)(v & 0xFF));
+            id(can_obd)->send_data((uint32_t) can_id, false, false, d);
+            ESP_LOGI("can", "Отправлен кадр ID=0x%03X, длина=%u", (unsigned) can_id, (unsigned) d.size());
+
+    # Разовый запрос произвольного UDS DID (сервис 0x22) вручную.
+    - action: request_uds_did
+      variables:
+        tx_id: int
+        rx_id: int
+        did: int
+      then:
+        - lambda: |-
+            id(g_manual_req).clear();
+            id(g_manual_req).push_back(0x03);
+            id(g_manual_req).push_back(0x22);
+            id(g_manual_req).push_back((uint8_t)((did >> 8) & 0xFF));
+            id(g_manual_req).push_back((uint8_t)(did & 0xFF));
+            id(g_manual_req).resize(8, 0x00);
+            id(g_manual_tx) = (uint32_t) tx_id;
+            id(g_manual_rx) = (uint32_t) rx_id;
+            id(g_manual_pending) = true;
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# -----------------------------------------------------------------------------
+#  Энергосбережение на стоянке.
+#  Разъём OBD-II на Crafter запитан ПОСТОЯННО от СТАРТЕРНОЙ АКБ (контакт 16).
+#  ATOM Lite + Wi-Fi ест ~110-130 мА => ~3 А·ч в сутки. Стартерная АКБ 95 А·ч
+#  сядет за 1-2 недели стоянки. Переключатель "Питание · Сон при стоянке (Sleep)"
+#  включает цикл: 30 с работы -> 15 мин глубокого сна.
+# -----------------------------------------------------------------------------
+deep_sleep:
+  id: sleep_ctl
+  sleep_duration: 15min
+
+# =============================================================================
+#  CAN-ШИНА
+# =============================================================================
+canbus:
+  - platform: esp32_can
+    id: can_obd
+    tx_pin: ${can_tx_pin}          # ATOM CANBus Base: CAN_TX
+    rx_pin: ${can_rx_pin}          # ATOM CANBus Base: CAN_RX
+    can_id: ${obd_req_id}          # ID по умолчанию для canbus.send
+    bit_rate: ${can_bitrate}       # ISO 15765-4 CAN 500 кбит/с
+    mode: NORMAL                   # NORMAL нужен для активного опроса (UDS)
+    rx_queue_len: 64               # запас на всплески широковещания
+    tx_queue_len: 8
+
+    on_frame:
+      # ---------------------------------------------------------------------
+      # ПРИЁМНИК ДИАГНОСТИЧЕСКИХ ОТВЕТОВ (ISO-TP + UDS + OBD-II).
+      # Маска 0x700 при ID 0x700 ловит весь диапазон 0x700-0x7FF: сюда
+      # попадают ответы ЭБУ двигателя (0x7E8), щитка приборов (0x77E),
+      # ABS (0x77D), климата (0x7B0), BCM (0x77A). Лишнее отсекается внутри
+      # по совпадению с ожидаемым ID текущего запроса.
+      # ---------------------------------------------------------------------
+      - can_id: 0x700
+        can_id_mask: 0x700
+        use_extended_id: false
+        then:
+          - lambda: |-
+              // ---------- 0. фильтр: ждём ответ именно на наш запрос ----------
+              if (!id(g_busy)) return;
+              if (can_id != id(g_rx_id)) return;
+              if (x.empty()) return;
+
+              std::vector<uint8_t> p;              // собранная полезная нагрузка UDS
+              uint8_t pci = x[0] >> 4;             // тип кадра ISO-TP 15765-2
+
+              // ---------- 1. ISO-TP: разбор типа кадра ----------
+              if (pci == 0x0) {                    // Single Frame
+                uint8_t len = x[0] & 0x0F;
+                if (len == 0 || len > 7 || x.size() < (size_t)(len + 1)) return;
+                p.assign(x.begin() + 1, x.begin() + 1 + len);
+
+              } else if (pci == 0x1) {             // First Frame (многокадровый ответ)
+                if (x.size() < 3) return;
+                uint16_t total = (uint16_t)(((x[0] & 0x0F) << 8) | x[1]);
+                id(g_iso).clear();
+                for (size_t k = 2; k < x.size(); k++) id(g_iso).push_back(x[k]);
+                id(g_iso_len) = total;
+                id(g_iso_active) = true;
+                // Flow Control: ContinueToSend, BlockSize=0 (без ограничений), STmin=0
+                std::vector<uint8_t> fc(8, 0x00);
+                fc[0] = 0x30; fc[1] = 0x00; fc[2] = 0x00;
+                id(can_obd)->send_data(id(g_tx_id), false, false, fc);
+                id(g_sent_ms) = millis();          // продлеваем окно ожидания
+                return;
+
+              } else if (pci == 0x2) {             // Consecutive Frame
+                if (!id(g_iso_active)) return;
+                for (size_t k = 1; k < x.size(); k++)
+                  if (id(g_iso).size() < id(g_iso_len)) id(g_iso).push_back(x[k]);
+                id(g_sent_ms) = millis();
+                if (id(g_iso).size() < id(g_iso_len)) return;
+                p = id(g_iso);
+                id(g_iso_active) = false;
+
+              } else {
+                return;                            // FlowControl от ЭБУ нам не адресован
+              }
+
+              if (p.empty()) return;
+
+              // ---------- 2. отрицательный ответ (NRC) ----------
+              if (p[0] == 0x7F && p.size() >= 3) {
+                if (p[2] == 0x78) {                // requestCorrectlyReceived-ResponsePending
+                  id(g_sent_ms) = millis();
+                  return;                          // ЭБУ просит подождать — не сбрасываем busy
+                }
+                ESP_LOGI("uds", "NRC 0x%02X на сервис 0x%02X (PID/DID 0x%04X)",
+                         p[2], p[1], id(g_pid));
+                // 0x11 serviceNotSupported / 0x12 subFunctionNotSupported /
+                // 0x31 requestOutOfRange -> кандидат на отключение опроса
+                id(g_result) = (p[2] == 0x11 || p[2] == 0x12 || p[2] == 0x31) ? 2 : 4;
+                id(g_busy) = false;
+                return;
+              }
+
+              id(g_result) = 1;                    // положительный ответ
+              id(g_busy) = false;
+              id(g_last_ok_ms) = millis();
+
+              // =====================================================================
+              //  3. ДЕКОДИРОВАНИЕ: OBD-II режим 0x01 (положительный ответ = 0x41)
+              //     Формат: 41 <PID> <A> <B> ...   Протокол: активный опрос ISO 15765-4
+              // =====================================================================
+              if (p[0] == 0x41 && p.size() >= 3) {
+                uint8_t  pid = p[1];
+                const uint8_t *d = &p[2];
+                size_t   n = p.size() - 2;
+                uint8_t  A = (n >= 1) ? d[0] : 0;
+                uint8_t  B = (n >= 2) ? d[1] : 0;
+                uint16_t AB = (uint16_t)((A << 8) | B);
+
+                switch (pid) {
+                  // --- PID 0x01: контрольная лампа + число кодов, байт A, биты 0-6 ---
+                  case 0x01:
+                    id(b_mil).publish_state((A & 0x80) != 0);
+                    id(s_dtc_count).publish_state((float)(A & 0x7F));
+                    break;
+
+                  // --- PID 0x04: расчётная нагрузка. A*100/255, %, 1 байт ---
+                  case 0x04: id(s_load).publish_state(A * 100.0f / 255.0f); break;
+
+                  // --- PID 0x05: температура ОЖ. A-40, °C, 1 байт ---
+                  case 0x05: id(s_coolant).publish_state((float)A - 40.0f); break;
+
+                  // --- PID 0x0B: абс. давление во впускном коллекторе (MAP). A, кПа ---
+                  case 0x0B: id(s_map).publish_state((float)A); break;
+
+                  // --- PID 0x0C: обороты. ((A*256)+B)/4, об/мин, 2 байта ---
+                  case 0x0C: id(s_rpm).publish_state(AB / 4.0f); break;
+
+                  // --- PID 0x0D: скорость. A, км/ч, 1 байт ---
+                  case 0x0D: id(s_speed).publish_state((float)A); break;
+
+                  // --- PID 0x0F: температура воздуха на впуске. A-40, °C ---
+                  case 0x0F: id(s_iat).publish_state((float)A - 40.0f); break;
+
+                  // --- PID 0x10: MAF. ((A*256)+B)/100, г/с, 2 байта ---
+                  case 0x10: id(s_maf).publish_state(AB / 100.0f); break;
+
+                  // --- PID 0x11: абс. положение дроссельной заслонки. A*100/255, % ---
+                  case 0x11: id(s_throttle).publish_state(A * 100.0f / 255.0f); break;
+
+                  // --- PID 0x1F: время с пуска двигателя. (A*256)+B, с ---
+                  case 0x1F: id(s_runtime).publish_state((float)AB); break;
+
+                  // --- PID 0x21: пробег с горящей MIL. (A*256)+B, км ---
+                  case 0x21: id(s_dist_mil).publish_state((float)AB); break;
+
+                  // --- PID 0x23: давление в топливной рампе. ((A*256)+B)*10 кПа -> бар ---
+                  case 0x23: id(s_rail).publish_state(AB * 10.0f / 100.0f); break;
+
+                  // --- PID 0x2C: заданное положение клапана EGR. A*100/255, % ---
+                  case 0x2C: id(s_egr_cmd).publish_state(A * 100.0f / 255.0f); break;
+
+                  // --- PID 0x2D: ошибка регулирования EGR. (A*100/128)-100, % ---
+                  case 0x2D: id(s_egr_err).publish_state(A * 100.0f / 128.0f - 100.0f); break;
+
+                  // --- PID 0x2F: уровень топлива. A*100/255, % ---
+                  case 0x2F: {
+                    float pct = A * 100.0f / 255.0f;
+                    id(s_fuel_pct).publish_state(pct);
+                    id(s_fuel_l).publish_state(pct * ${tank_capacity_l} / 100.0f);
+                    break;
+                  }
+
+                  // --- PID 0x31: пробег после сброса ошибок. (A*256)+B, км ---
+                  case 0x31: id(s_dist_cleared).publish_state((float)AB); break;
+
+                  // --- PID 0x33: барометрическое давление. A, кПа ---
+                  case 0x33: id(s_baro).publish_state((float)A); break;
+
+                  // --- PID 0x42: напряжение питания ЭБУ. ((A*256)+B)/1000, В ---
+                  case 0x42: id(s_voltage).publish_state(AB / 1000.0f); break;
+
+                  // --- PID 0x45: относительное положение заслонки. A*100/255, % ---
+                  case 0x45: id(s_throttle_rel).publish_state(A * 100.0f / 255.0f); break;
+
+                  // --- PID 0x46: температура наружного воздуха. A-40, °C ---
+                  case 0x46: id(s_ambient).publish_state((float)A - 40.0f); break;
+
+                  // --- PID 0x49: положение педали акселератора D. A*100/255, % ---
+                  case 0x49: id(s_pedal).publish_state(A * 100.0f / 255.0f); break;
+
+                  // --- PID 0x5C: температура масла двигателя. A-40, °C ---
+                  case 0x5C: id(s_oil_t).publish_state((float)A - 40.0f); break;
+
+                  // --- PID 0x5E: мгновенный расход топлива. ((A*256)+B)/20, л/ч ---
+                  case 0x5E: id(s_fuel_rate).publish_state(AB / 20.0f); break;
+
+                  // --- PID 0x62: фактический крутящий момент. A-125, % от эталона ---
+                  case 0x62: id(s_torque).publish_state((float)A - 125.0f); break;
+
+                  // --- PID 0x63: эталонный крутящий момент. (A*256)+B, Н·м ---
+                  case 0x63: id(s_torque_ref).publish_state((float)AB); break;
+
+                  // --- PID 0x7C: температура сажевого фильтра (если поддерживается).
+                  //     Формат J1979-2: 4 слова по 2 байта, значение = X/10 - 40, °C.
+                  //     Берём первый датчик (вход DPF).
+                  case 0x7C:
+                    if (n >= 3) {
+                      uint16_t t = (uint16_t)((d[1] << 8) | d[2]);
+                      id(s_dpf_t).publish_state(t / 10.0f - 40.0f);
+                    }
+                    break;
+
+                  // --- PID 0x00/0x20/0x40/0x60/0x80: битовые карты поддержки PID ---
+                  case 0x00: case 0x20: case 0x40: case 0x60: case 0x80:
+                    ESP_LOGI("uds", "Поддерживаемые PID 0x%02X..0x%02X: %02X %02X %02X %02X",
+                             pid + 1, pid + 0x20, A, B,
+                             (n >= 3) ? d[2] : 0, (n >= 4) ? d[3] : 0);
+                    break;
+
+                  default: break;
+                }
+                return;
+              }
+
+              // =====================================================================
+              //  4. ДЕКОДИРОВАНИЕ: UDS сервис 0x22 ReadDataByIdentifier (ответ 0x62)
+              //     Формат: 62 <DID_hi> <DID_lo> <данные...>
+              //     Источник значений: открытые сигнальные наборы VAG (проект OBDb).
+              //     Проверены на MQB; на Crafter 2E требуют подтверждения — при
+              //     отрицательном ответе опрос сам отключится (см. диспетчер).
+              // =====================================================================
+              if (p[0] == 0x62 && p.size() >= 4) {
+                uint16_t did = (uint16_t)((p[1] << 8) | p[2]);
+                const uint8_t *d = &p[3];
+                size_t n = p.size() - 3;
+                uint16_t AB = (n >= 2) ? (uint16_t)((d[0] << 8) | d[1]) : 0;
+                int16_t  SAB = (int16_t) AB;
+
+                switch (did) {
+                  // 0x11BA (ЭБУ двигателя): уровень масла. 16 бит / 250
+                  case 0x11BA: if (n >= 2) id(s_oil_level).publish_state(AB / 250.0f); break;
+
+                  // 0x11CC: обратная связь регулятора наддува. 16 бит * 0.01, %, знаковое
+                  case 0x11CC: if (n >= 2) id(s_boost_fb).publish_state(SAB * 0.01f); break;
+
+                  // 0x1044: температура поверхности сажевого фильтра. 16 бит /10 - 273.1, °C
+                  case 0x1044: if (n >= 2) id(s_dpf_t).publish_state(AB / 10.0f - 273.1f); break;
+
+                  // 0x113F: счётчик израсходованного топлива. 16 бит /100, л
+                  case 0x113F: if (n >= 2) id(s_fuel_counter).publish_state(AB / 100.0f); break;
+
+                  // 0x295A: одометр. 24 бита, км
+                  case 0x295A:
+                    if (n >= 3)
+                      id(s_odo).publish_state((float)(((uint32_t)d[0] << 16) |
+                                                      ((uint32_t)d[1] << 8) | d[2]));
+                    break;
+
+                  // 0x1014 (щиток приборов 0x714): наружная температура. 8 бит *0.5 - 50, °C
+                  case 0x1014: if (n >= 1) id(s_ambient_cluster).publish_state(d[0] * 0.5f - 50.0f); break;
+
+                  // 0x2613 (Climatronic 0x746): температура в салоне. 16 бит *0.1, °C, знаковое
+                  case 0x2613: if (n >= 2) id(s_cabin).publish_state(SAB * 0.1f); break;
+
+                  // 0x2609 (Climatronic 0x746): наружная температура. 8 бит *0.5, °C, знаковое
+                  case 0x2609: if (n >= 1) id(s_ambient_ac).publish_state(((int8_t)d[0]) * 0.5f); break;
+
+                  // 0x2A07 (BCM 0x710): напряжение АКБ. 16 бит /1000 + 4, В
+                  case 0x2A07: if (n >= 2) id(s_voltage_bcm).publish_state(AB / 1000.0f + 4.0f); break;
+
+                  // 0x1800..0x1803 (ABS 0x713): скорости колёс. 16 бит /10, км/ч
+                  case 0x1800: if (n >= 2) id(s_wheel_fl).publish_state(AB / 10.0f); break;
+                  case 0x1801: if (n >= 2) id(s_wheel_fr).publish_state(AB / 10.0f); break;
+                  case 0x1802: if (n >= 2) id(s_wheel_rl).publish_state(AB / 10.0f); break;
+                  case 0x1803: if (n >= 2) id(s_wheel_rr).publish_state(AB / 10.0f); break;
+
+                  default:
+                    // Ответ на ручной запрос / сканер DID — печатаем сырые байты.
+                    {
+                      char buf[64]; size_t o = 0;
+                      for (size_t k = 0; k < n && o < sizeof(buf) - 4; k++)
+                        o += snprintf(buf + o, sizeof(buf) - o, "%02X ", d[k]);
+                      ESP_LOGI("uds", "DID 0x%04X = %s", did, buf);
+                    }
+                    break;
+                }
+                return;
+              }
+
+              // =====================================================================
+              //  5. Режим 0x03 — чтение кодов неисправностей (ответ 0x43)
+              //     Формат: 43 <кол-во> затем пары байт. Тип: 00=P 01=C 10=B 11=U
+              // =====================================================================
+              if (p[0] == 0x43) {
+                std::string out;
+                int cnt = 0;
+                size_t start = 1;
+                // При многокадровом ответе первый байт после 0x43 — количество кодов.
+                size_t body = (p.size() - 1);
+                if (body % 2 == 1) start = 2;      // присутствует счётчик
+                for (size_t k = start; k + 1 < p.size(); k += 2) {
+                  uint8_t b1 = p[k], b2 = p[k + 1];
+                  if (b1 == 0 && b2 == 0) continue;
+                  const char letters[] = {'P', 'C', 'B', 'U'};
+                  char code[8];
+                  snprintf(code, sizeof(code), "%c%d%X%X%X",
+                           letters[(b1 >> 6) & 0x03], (b1 >> 4) & 0x03,
+                           b1 & 0x0F, (b2 >> 4) & 0x0F, b2 & 0x0F);
+                  if (!out.empty()) out += ", ";
+                  if (out.size() < 230) out += code;
+                  cnt++;
+                }
+                if (out.empty()) out = "Ошибок нет";
+                ESP_LOGI("dtc", "Считано кодов: %d -> %s", cnt, out.c_str());
+                id(t_dtc).publish_state(out);
+                id(s_dtc_count).publish_state((float)cnt);
+                return;
+              }
+
+              // --- Режим 0x04 / UDS 0x14: подтверждение стирания кодов ---
+              if (p[0] == 0x44 || p[0] == 0x54) {
+                ESP_LOGI("dtc", "Коды неисправностей стёрты");
+                id(t_dtc).publish_state("Стёрто");
+                id(s_dtc_count).publish_state(0.0f);
+                id(b_mil).publish_state(false);
+                return;
+              }
+
+              // --- Режим 0x09 PID 0x02: VIN (17 символов ASCII) ---
+              if (p[0] == 0x49 && p.size() >= 4 && p[1] == 0x02) {
+                std::string vin;
+                for (size_t k = 3; k < p.size(); k++)
+                  if (p[k] >= 0x20 && p[k] < 0x7F) vin += (char)p[k];
+                ESP_LOGI("uds", "VIN: %s", vin.c_str());
+                id(t_vin).publish_state(vin);
+                return;
+              }
+
+      # ---------------------------------------------------------------------
+      # СНИФФЕР + СЧЁТЧИК КАДРОВ.
+      # can_id 0x000 с маской 0x000: условие (0 == id & 0) истинно всегда,
+      # то есть обработчик ловит АБСОЛЮТНО ВСЕ кадры шины.
+      # Логирование включается переключателем "CAN · Сниффер".
+      # ---------------------------------------------------------------------
+      - can_id: 0x000
+        can_id_mask: 0x000
+        use_extended_id: false
+        then:
+          - lambda: |-
+              id(g_frame_cnt)++;
+              if (!id(sw_sniffer).state) return;
+              // Фильтр: не засоряем лог собственными диагностическими ответами
+              if ((can_id & 0x700) == 0x700) return;
+              char buf[32]; size_t o = 0;
+              for (size_t k = 0; k < x.size() && o < sizeof(buf) - 4; k++)
+                o += snprintf(buf + o, sizeof(buf) - o, "%02X ", x[k]);
+              ESP_LOGI("sniffer", "ID=0x%03X DLC=%u [ %s]",
+                       (unsigned) can_id, (unsigned) x.size(), buf);
+
+      # =====================================================================
+      #  ШИРОКОВЕЩАТЕЛЬНЫЕ КАДРЫ (пассивный приём, без запросов)
+      # ---------------------------------------------------------------------
+      #  ЗАПОЛНИТЕ ЭТОТ РАЗДЕЛ САМИ по результатам работы сниффера.
+      #
+      #  Методика (30 минут работы):
+      #   1. Включите "CAN · Сниффер", откройте лог ESPHome.
+      #   2. Зажигание вкл., двигатель заглушен. Запишите фон.
+      #   3. Открывайте по одной двери / включайте по одному свету и ищите
+      #      кадр, у которого меняется ровно один бит. Тег лога — [sniffer].
+      #   4. Впишите найденный ID, байт и маску в шаблон ниже и раскомментируйте.
+      #
+      #  ВАЖНО: на Crafter 2E (шасси Mercedes W906) кузовная шина, скорее всего,
+      #  НЕ выведена на контакты 6/14 OBD-II. Если за 10 минут сниффер показал
+      #  только кадры 0x7Ex — кузовных сигналов на этом разъёме нет, и двери/свет
+      #  придётся снимать врезкой в кузовную шину за блоком предохранителей.
+      #
+      #  ШАБЛОН (пример на вымышленном ID 0x123, байт 1, бит 0):
+      #
+      #  - can_id: 0x123
+      #    can_id_mask: 0x7FF
+      #    then:
+      #      - lambda: |-
+      #          if (x.size() < 2) return;
+      #          id(b_door_driver).publish_state((x[1] & 0x01) != 0);   // дверь водителя
+      #          id(b_door_pass).publish_state((x[1] & 0x02) != 0);     // дверь пассажира
+      #          id(b_door_slide).publish_state((x[1] & 0x04) != 0);    // сдвижная дверь
+      #          id(b_door_rear_l).publish_state((x[1] & 0x08) != 0);   // задняя левая
+      #          id(b_door_rear_r).publish_state((x[1] & 0x10) != 0);   // задняя правая
+      #          id(b_hood).publish_state((x[1] & 0x20) != 0);          // капот
+      #
+      #  ШАБЛОН для света (ID 0x???, байт 0):
+      #      - lambda: |-
+      #          id(b_light_low).publish_state((x[0] & 0x01) != 0);     // ближний
+      #          id(b_light_high).publish_state((x[0] & 0x02) != 0);    // дальний
+      #          id(b_light_pos).publish_state((x[0] & 0x04) != 0);     // габариты
+      #          id(b_light_fog_f).publish_state((x[0] & 0x08) != 0);   // птф передние
+      #          id(b_light_fog_r).publish_state((x[0] & 0x10) != 0);   // птф задний
+      #          id(b_turn_l).publish_state((x[0] & 0x20) != 0);        // поворотник левый
+      #          id(b_turn_r).publish_state((x[0] & 0x40) != 0);        // поворотник правый
+      #          id(b_brake_light).publish_state((x[0] & 0x80) != 0);   // стоп-сигнал
+      #
+      #  ШАБЛОН для угла руля (SAS: обычно 16 бит, знаковое, масштаб 0.04375 °/LSB):
+      #      - lambda: |-
+      #          if (x.size() < 3) return;
+      #          int16_t raw = (int16_t)((x[2] << 8) | x[1]);   // little-endian!
+      #          id(s_steering).publish_state(raw * 0.04375f);
+      #
+      #  ШАБЛОН для ручника / ремней / педалей (обычно однобитовые флаги):
+      #      - lambda: |-
+      #          id(b_handbrake).publish_state((x[3] & 0x01) != 0);
+      #          id(b_seatbelt).publish_state((x[3] & 0x02) != 0);
+      #          id(b_clutch).publish_state((x[3] & 0x04) != 0);
+      #          id(b_brake_pedal).publish_state((x[3] & 0x08) != 0);
+      # =====================================================================
+
+# =============================================================================
+#  UART + GPS (AT6668 / ATGM336H, NMEA-0183)
+# =============================================================================
+uart:
+  - id: uart_gps
+    tx_pin: ${gps_tx_pin}
+    rx_pin: ${gps_rx_pin}
+    baud_rate: ${gps_baud}
+    rx_buffer_size: 512
+
+gps:
+  id: gps_main
+  uart_id: uart_gps
+  update_interval: 5s
+  latitude:
+    name: "GPS · Широта (Lat)"
+    id: s_lat
+  longitude:
+    name: "GPS · Долгота (Lon)"
+    id: s_lon
+  altitude:
+    name: "GPS · Высота (Alt)"
+    id: s_alt
+  speed:
+    name: "GPS · Скорость (GPS Speed)"
+    id: s_gps_speed
+  course:
+    name: "GPS · Курс (Course)"
+    id: s_course
+  satellites:
+    name: "GPS · Спутников (Sats)"
+    id: s_sats
+  hdop:
+    name: "GPS · Точность (HDOP)"
+    id: s_hdop
+
+# =============================================================================
+#  ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ДИСПЕТЧЕРА
+# =============================================================================
+globals:
+  - id: g_busy            # ждём ответ на отправленный запрос
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_result          # 0=нет, 1=ответ ОК, 2=NRC "не поддерживается", 3=таймаут, 4=прочий NRC
+    type: int
+    restore_value: false
+    initial_value: '0'
+  - id: g_job_idx         # индекс текущей задачи в таблице опроса
+    type: int
+    restore_value: false
+    initial_value: '-1'
+  - id: g_pid             # текущий PID (0x01) или DID (0x22)
+    type: uint16_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_tx_id           # CAN ID запроса
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_rx_id           # ожидаемый CAN ID ответа
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_sent_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_last_ok_ms      # момент последнего успешного ответа (детектор зажигания)
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_iso             # буфер сборки многокадрового ответа ISO-TP
+    type: std::vector<uint8_t>
+    restore_value: false
+  - id: g_iso_len
+    type: uint16_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_iso_active
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_frame_cnt       # счётчик принятых кадров (для сенсора кадров/с)
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_timeouts
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  # --- ручной внеочередной запрос (кнопки, действия HA) ---
+  - id: g_manual_pending
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_manual_req
+    type: std::vector<uint8_t>
+    restore_value: false
+  - id: g_manual_tx
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_manual_rx
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  # --- сканер DID ---
+  - id: g_scan_active
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_scan_cur
+    type: uint16_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_reset_disabled  # флаг: заново включить все отключённые PID
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+# =============================================================================
+#  ДИСПЕТЧЕР ОПРОСА
+#  Один запрос в эфире одновременно. Шаг 20 мс, но следующий запрос уходит
+#  сразу после получения ответа => реальная скорость ~25-40 транзакций/с.
+#  Периоды задаются на каждый PID индивидуально (столбец period, мс).
+# =============================================================================
+interval:
+  - interval: ${uds_tick}
+    then:
+      - lambda: |-
+          // -------- таблица опроса ------------------------------------------
+          // svc: 0x01 = OBD-II режим 1 (стандарт SAE J1979)
+          //      0x22 = UDS ReadDataByIdentifier (VAG)
+          struct Job { uint8_t svc; uint16_t pid; uint32_t period; uint32_t tx; uint32_t rx; uint8_t grp; };
+          // grp: 0 = базовый (всегда), 1 = VAG UDS (переключатель), 2 = другие модули
+          static const Job JOBS[] = {
+            // ---- ДИНАМИКА, 300-500 мс -------------------------------------
+            {0x01, 0x0C,  300, ${obd_req_id}, ${obd_resp_id}, 0},  // обороты
+            {0x01, 0x0D,  300, ${obd_req_id}, ${obd_resp_id}, 0},  // скорость
+            {0x01, 0x0B,  300, ${obd_req_id}, ${obd_resp_id}, 0},  // MAP (наддув)
+            {0x01, 0x49,  300, ${obd_req_id}, ${obd_resp_id}, 0},  // педаль газа
+            {0x01, 0x10,  400, ${obd_req_id}, ${obd_resp_id}, 0},  // MAF
+            {0x01, 0x04,  400, ${obd_req_id}, ${obd_resp_id}, 0},  // нагрузка
+            {0x01, 0x23,  500, ${obd_req_id}, ${obd_resp_id}, 0},  // давление рампы
+            {0x01, 0x5E,  500, ${obd_req_id}, ${obd_resp_id}, 0},  // расход л/ч
+            {0x01, 0x62,  500, ${obd_req_id}, ${obd_resp_id}, 0},  // крутящий момент
+            // ---- СРЕДНЯЯ ГРУППА, 1-2 с ------------------------------------
+            {0x01, 0x05, 1000, ${obd_req_id}, ${obd_resp_id}, 0},  // темп. ОЖ
+            {0x01, 0x0F, 1000, ${obd_req_id}, ${obd_resp_id}, 0},  // темп. впуска
+            {0x01, 0x11, 1000, ${obd_req_id}, ${obd_resp_id}, 0},  // заслонка
+            {0x01, 0x33, 2000, ${obd_req_id}, ${obd_resp_id}, 0},  // барометр
+            {0x01, 0x5C, 2000, ${obd_req_id}, ${obd_resp_id}, 0},  // темп. масла
+            {0x01, 0x2C, 2000, ${obd_req_id}, ${obd_resp_id}, 0},  // EGR заданный
+            {0x01, 0x2D, 2000, ${obd_req_id}, ${obd_resp_id}, 0},  // EGR ошибка
+            {0x01, 0x42, 2000, ${obd_req_id}, ${obd_resp_id}, 0},  // напряжение ЭБУ
+            // ---- КУЗОВ / МЕДЛЕННОЕ, 5 с -----------------------------------
+            {0x01, 0x2F, 5000, ${obd_req_id}, ${obd_resp_id}, 0},  // уровень топлива
+            {0x01, 0x46, 5000, ${obd_req_id}, ${obd_resp_id}, 0},  // наружная темп.
+            {0x01, 0x1F, 5000, ${obd_req_id}, ${obd_resp_id}, 0},  // время работы
+            {0x01, 0x45, 5000, ${obd_req_id}, ${obd_resp_id}, 0},  // отн. заслонка
+            {0x01, 0x7C, 5000, ${obd_req_id}, ${obd_resp_id}, 0},  // темп. DPF (если есть)
+            // ---- РЕДКОЕ, 30-300 с -----------------------------------------
+            {0x01, 0x01, 30000,  ${obd_req_id}, ${obd_resp_id}, 0}, // MIL + число DTC
+            {0x01, 0x21, 60000,  ${obd_req_id}, ${obd_resp_id}, 0}, // пробег с MIL
+            {0x01, 0x31, 60000,  ${obd_req_id}, ${obd_resp_id}, 0}, // пробег после сброса
+            {0x01, 0x63, 300000, ${obd_req_id}, ${obd_resp_id}, 0}, // эталонный момент
+            // ---- VAG UDS 0x22, ЭБУ двигателя ------------------------------
+            // Проверены на VAG MQB (открытый набор OBDb). На Crafter 2E могут
+            // отсутствовать — тогда диспетчер отключит их автоматически.
+            {0x22, 0x11CC, 2000,  ${obd_req_id}, ${obd_resp_id}, 1}, // регулятор наддува
+            {0x22, 0x1044, 5000,  ${obd_req_id}, ${obd_resp_id}, 1}, // температура DPF
+            {0x22, 0x11BA, 10000, ${obd_req_id}, ${obd_resp_id}, 1}, // уровень масла
+            {0x22, 0x113F, 30000, ${obd_req_id}, ${obd_resp_id}, 1}, // счётчик топлива
+            {0x22, 0x295A, 30000, ${obd_req_id}, ${obd_resp_id}, 1}, // одометр
+            // ---- ДРУГИЕ БЛОКИ (адресация VAG: запрос 0x7xx, ответ = запрос + 0x6A)
+            {0x22, 0x2613, 5000,  0x746, 0x7B0, 2},  // Climatronic: темп. в салоне
+            {0x22, 0x2609, 5000,  0x746, 0x7B0, 2},  // Climatronic: наружная темп.
+            {0x22, 0x1014, 5000,  0x714, 0x77E, 2},  // Щиток приборов: наружная темп.
+            {0x22, 0x2A07, 10000, 0x710, 0x77A, 2},  // BCM: напряжение АКБ
+            {0x22, 0x1800, 1000,  0x713, 0x77D, 2},  // ABS: скорость перед. левого
+            {0x22, 0x1801, 1000,  0x713, 0x77D, 2},  // ABS: скорость перед. правого
+            {0x22, 0x1802, 1000,  0x713, 0x77D, 2},  // ABS: скорость задн. левого
+            {0x22, 0x1803, 1000,  0x713, 0x77D, 2},  // ABS: скорость задн. правого
+
+            // ---- НЕ ЗАПОЛНЕНО: найдите DID сканером и раскомментируйте -----
+            // Масса сажи в DPF и статус регенерации на EDC17 живут в
+            // производительских DID. Публично подтверждённых значений для
+            // Crafter 2E нет — используйте кнопку "Сканировать DID"
+            // (диапазон 0x1000-0x1FFF) или Launch X431 и впишите сюда:
+            // {0x22, 0xXXXX, 5000, ${obd_req_id}, ${obd_resp_id}, 1},  // DPF: масса сажи
+            // {0x22, 0xXXXX, 5000, ${obd_req_id}, ${obd_resp_id}, 1},  // DPF: статус регенерации
+            // {0x22, 0xXXXX, 5000, ${obd_req_id}, ${obd_resp_id}, 1},  // Выбранная передача
+          };
+          static const int NJOBS = sizeof(JOBS) / sizeof(JOBS[0]);
+          static uint32_t due[NJOBS] = {0};
+          static uint8_t  fails[NJOBS] = {0};
+          static bool     disabled[NJOBS] = {false};
+          static int      rr = 0;
+
+          uint32_t now = millis();
+
+          // -------- 0. запрос на повторное включение отключённых задач ------
+          if (id(g_reset_disabled)) {
+            for (int i = 0; i < NJOBS; i++) { disabled[i] = false; fails[i] = 0; due[i] = now; }
+            id(g_reset_disabled) = false;
+            ESP_LOGI("uds", "Список неподдерживаемых PID/DID сброшен");
+          }
+
+          // -------- 1. обработка результата предыдущей транзакции -----------
+          if (id(g_result) != 0) {
+            int i = id(g_job_idx);
+            if (i >= 0 && i < NJOBS) {
+              if (id(g_result) == 1) {
+                fails[i] = 0;
+              } else if (id(g_result) == 2) {          // "не поддерживается"
+                if (++fails[i] >= 3) {
+                  disabled[i] = true;
+                  ESP_LOGI("uds", "Отключён опрос: сервис 0x%02X PID/DID 0x%04X (нет поддержки)",
+                           JOBS[i].svc, JOBS[i].pid);
+                }
+              }
+            }
+            id(g_result) = 0;
+          }
+
+          // -------- 2. контроль таймаута ------------------------------------
+          // Учёт неудачи делается ЗДЕСЬ же, а не через g_result: иначе отказ
+          // был бы приписан следующей задаче, отправленной в этом же такте.
+          if (id(g_busy)) {
+            if (now - id(g_sent_ms) > ${uds_timeout_ms}) {
+              id(g_busy) = false;
+              id(g_iso_active) = false;
+              id(g_timeouts)++;
+              id(g_result) = 0;
+              int i = id(g_job_idx);
+              if (i >= 0 && i < NJOBS && ++fails[i] >= 10) {
+                disabled[i] = true;
+                ESP_LOGI("uds", "Отключён опрос: сервис 0x%02X PID/DID 0x%04X (нет ответа)",
+                         JOBS[i].svc, JOBS[i].pid);
+              }
+            } else {
+              return;                                   // ещё ждём
+            }
+          }
+
+          // -------- 3. приоритет: ручной внеочередной запрос -----------------
+          if (id(g_manual_pending)) {
+            id(g_manual_pending) = false;
+            id(g_job_idx) = -1;
+            id(g_tx_id) = id(g_manual_tx);
+            id(g_rx_id) = id(g_manual_rx);
+            id(g_pid) = 0;
+            id(g_iso).clear();
+            id(g_iso_active) = false;
+            id(can_obd)->send_data(id(g_tx_id), false, false, id(g_manual_req));
+            id(g_busy) = true;
+            id(g_sent_ms) = now;
+            return;
+          }
+
+          // -------- 4. сканер DID (сервис 0x22, перебор) ---------------------
+          if (id(g_scan_active)) {
+            uint16_t to = (uint16_t) id(num_scan_to).state;
+            if (id(g_scan_cur) > to) {
+              id(g_scan_active) = false;
+              ESP_LOGI("uds", "Сканирование DID завершено");
+            } else {
+              std::vector<uint8_t> req(8, 0x00);
+              req[0] = 0x03; req[1] = 0x22;
+              req[2] = (uint8_t)(id(g_scan_cur) >> 8);
+              req[3] = (uint8_t)(id(g_scan_cur) & 0xFF);
+              id(g_job_idx) = -1;
+              id(g_pid) = id(g_scan_cur);
+              id(g_tx_id) = ${obd_req_id};
+              id(g_rx_id) = ${obd_resp_id};
+              id(g_iso).clear();
+              id(g_iso_active) = false;
+              id(can_obd)->send_data(id(g_tx_id), false, false, req);
+              id(g_busy) = true;
+              id(g_sent_ms) = now;
+              id(g_scan_cur)++;
+              return;
+            }
+          }
+
+          // -------- 5. плановый опрос (карусель по таблице) -------------------
+          bool bus_dead = (now - id(g_last_ok_ms)) > ${bus_idle_ms};
+          for (int k = 0; k < NJOBS; k++) {
+            int i = (rr + k) % NJOBS;
+            if (disabled[i]) continue;
+            if (JOBS[i].grp == 1 && !id(sw_vag_uds).state) continue;
+            if (JOBS[i].grp == 2 && !id(sw_modules).state) continue;
+            // Шина «спит» (зажигание выключено): опрашиваем один PID раз в 10 с,
+            // чтобы не гнать ЭБУ в bus-off из-за отсутствия ACK и не сажать АКБ.
+            if (bus_dead && !(JOBS[i].svc == 0x01 && JOBS[i].pid == 0x0C)) continue;
+            if ((int32_t)(now - due[i]) < 0) continue;
+
+            std::vector<uint8_t> req(8, 0x00);   // дополнение нулями до 8 байт (ISO 15765-4)
+            if (JOBS[i].svc == 0x01) {
+              req[0] = 0x02; req[1] = 0x01; req[2] = (uint8_t)(JOBS[i].pid & 0xFF);
+            } else {                              // UDS 0x22
+              req[0] = 0x03; req[1] = 0x22;
+              req[2] = (uint8_t)(JOBS[i].pid >> 8);
+              req[3] = (uint8_t)(JOBS[i].pid & 0xFF);
+            }
+
+            id(g_job_idx) = i;
+            id(g_pid) = JOBS[i].pid;
+            id(g_tx_id) = JOBS[i].tx;
+            id(g_rx_id) = JOBS[i].rx;
+            id(g_iso).clear();
+            id(g_iso_active) = false;
+            id(can_obd)->send_data(JOBS[i].tx, false, false, req);
+            id(g_busy) = true;
+            id(g_sent_ms) = now;
+            due[i] = now + (bus_dead ? 10000 : JOBS[i].period);
+            rr = i + 1;
+            return;
+          }
+
+  # --- Служебная телеметрия шины + индикация светодиодом ATOM Lite ---------
+  - interval: 1s
+    then:
+      - lambda: |-
+          id(s_can_fps).publish_state((float) id(g_frame_cnt));
+          id(g_frame_cnt) = 0;
+          id(s_uds_timeouts).publish_state((float) id(g_timeouts));
+          bool alive = (millis() - id(g_last_ok_ms)) < ${bus_idle_ms};
+          id(b_ignition).publish_state(alive);
+          float rpm = id(s_rpm).state;
+          id(b_engine).publish_state(alive && !isnan(rpm) && rpm > 400.0f);
+
+      # Светодиод: синий = скан, зелёный = обмен идёт, красный = шина молчит
+      - if:
+          condition:
+            lambda: 'return id(g_scan_active);'
+          then:
+            - light.turn_on: {id: atom_led, red: 0%, green: 0%, blue: 100%, brightness: 20%}
+          else:
+            - if:
+                condition:
+                  lambda: 'return (millis() - id(g_last_ok_ms)) < ${bus_idle_ms};'
+                then:
+                  - light.turn_on: {id: atom_led, red: 0%, green: 100%, blue: 0%, brightness: 12%}
+                else:
+                  - light.turn_on: {id: atom_led, red: 100%, green: 0%, blue: 0%, brightness: 12%}
+
+  # --- Уход в сон на стоянке (защита стартерной АКБ) -----------------------
+  - interval: 30s
+    then:
+      - if:
+          condition:
+            and:
+              - switch.is_on: sw_sleep
+              - lambda: 'return (millis() - id(g_last_ok_ms)) > ${bus_idle_ms};'
+              - lambda: 'return millis() > 60000;'   # не спим первую минуту после старта
+          then:
+            - logger.log: "Шина молчит — уходим в глубокий сон на 15 минут"
+            - deep_sleep.allow: sleep_ctl
+            - deep_sleep.enter: sleep_ctl
+
+# =============================================================================
+#  ИНДИКАТОР (SK6812 на GPIO27 платы ATOM Lite)
+# =============================================================================
+light:
+  - platform: esp32_rmt_led_strip
+    id: atom_led
+    name: "Индикатор состояния (Status LED)"
+    pin: GPIO27
+    num_leds: 1
+    chipset: SK6812
+    rgb_order: GRB
+    default_transition_length: 0s
+    entity_category: config
+
+# =============================================================================
+#  ЧИСЛОВЫЕ СЕНСОРЫ
+#  Все — template с update_interval: never; значения публикуются из lambda
+#  обработчика CAN. В комментарии к каждому: CAN ID, PID/DID, байты, формула.
+# =============================================================================
+sensor:
+  # ------------------------- A. ДВИГАТЕЛЬ, ТУРБИНА, ТОПЛИВО ----------------
+  - platform: template
+    id: s_rpm
+    name: "Двигатель · Обороты (RPM)"
+    # Протокол: активный опрос OBD-II | CAN 0x7E0->0x7E8 | PID 0x0C
+    # Байты A,B (после '41 0C') | Формула: ((A*256)+B)/4 | Период 300 мс
+    unit_of_measurement: "об/мин"
+    icon: mdi:engine
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_speed
+    name: "Двигатель · Скорость (Speed CAN)"
+    # OBD-II | PID 0x0D | байт A | значение = A, км/ч, без масштаба | 300 мс
+    unit_of_measurement: "km/h"
+    device_class: speed
+    icon: mdi:speedometer
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_map
+    name: "Впуск · Абсолютное давление (MAP)"
+    # OBD-II | PID 0x0B | байт A | значение = A кПа (абсолютное) | 300 мс
+    unit_of_measurement: "kPa"
+    device_class: pressure
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_baro
+    name: "Атмосферное давление (Baro)"
+    # OBD-II | PID 0x33 | байт A | значение = A кПа | 2 с
+    unit_of_measurement: "kPa"
+    device_class: atmospheric_pressure
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_boost
+    name: "Турбина · Давление наддува (Boost)"
+    # Расчётное: (MAP - барометр) / 100 -> бар избыточного давления.
+    # Это единственный корректный способ получить «буст» из штатных PID.
+    unit_of_measurement: "bar"
+    device_class: pressure
+    icon: mdi:car-turbocharger
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: 500ms
+    lambda: |-
+      float m = id(s_map).state, b = id(s_baro).state;
+      if (isnan(m) || isnan(b)) return {};
+      return (m - b) / 100.0f;
+
+  - platform: template
+    id: s_boost_fb
+    name: "Турбина · Обратная связь регулятора (Boost FB)"
+    # UDS 0x22 | CAN 0x7E0->0x7E8 | DID 0x11CC | 16 бит знаковое * 0.01 | 2 с
+    unit_of_measurement: "%"
+    icon: mdi:car-turbocharger
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_maf
+    name: "Впуск · Массовый расход воздуха (MAF)"
+    # OBD-II | PID 0x10 | байты A,B | ((A*256)+B)/100 г/с | 400 мс
+    unit_of_measurement: "g/s"
+    icon: mdi:air-filter
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_pedal
+    name: "Двигатель · Педаль акселератора (Pedal)"
+    # OBD-II | PID 0x49 (Accelerator Pedal Position D) | A*100/255 % | 300 мс
+    unit_of_measurement: "%"
+    icon: mdi:car-cruise-control
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_throttle
+    name: "Впуск · Положение заслонки (Throttle)"
+    # OBD-II | PID 0x11 | A*100/255 % | 1 с
+    # У дизеля это дроссель EGR-контура, а не «газ».
+    unit_of_measurement: "%"
+    icon: mdi:valve
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_throttle_rel
+    name: "Впуск · Относительное положение заслонки (Throttle Rel)"
+    # OBD-II | PID 0x45 | A*100/255 % | 5 с
+    unit_of_measurement: "%"
+    icon: mdi:valve
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_load
+    name: "Двигатель · Расчётная нагрузка (Load)"
+    # OBD-II | PID 0x04 | A*100/255 % | 400 мс
+    unit_of_measurement: "%"
+    icon: mdi:gauge
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_torque
+    name: "Двигатель · Крутящий момент факт. (Torque)"
+    # OBD-II | PID 0x62 | A-125, % от эталонного момента | 500 мс
+    unit_of_measurement: "%"
+    icon: mdi:rotate-right
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_torque_ref
+    name: "Двигатель · Эталонный момент (Torque Ref)"
+    # OBD-II | PID 0x63 | (A*256)+B Н·м | 300 с (константа ЭБУ)
+    unit_of_measurement: "Nm"
+    icon: mdi:rotate-right
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_rail
+    name: "Топливо · Давление в рампе (Rail)"
+    # OBD-II | PID 0x23 | ((A*256)+B)*10 кПа -> делим на 100 -> бар | 500 мс
+    unit_of_measurement: "bar"
+    device_class: pressure
+    icon: mdi:gas-station
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_fuel_rate
+    name: "Топливо · Мгновенный расход, л/ч (Fuel Rate)"
+    # OBD-II | PID 0x5E | ((A*256)+B)/20 л/ч | 500 мс
+    unit_of_measurement: "L/h"
+    icon: mdi:fuel
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_fuel_l100
+    name: "Топливо · Расход на 100 км (Fuel L100)"
+    # Расчётное: 100 * (л/ч) / (км/ч). Ниже 3 км/ч не определено.
+    unit_of_measurement: "L/100km"
+    icon: mdi:fuel
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: 2s
+    lambda: |-
+      float v = id(s_speed).state, f = id(s_fuel_rate).state;
+      if (isnan(v) || isnan(f) || v < 3.0f) return {};
+      return 100.0f * f / v;
+
+  - platform: template
+    id: s_fuel_counter
+    name: "Топливо · Счётчик ЭБУ (Fuel Counter)"
+    # UDS 0x22 | DID 0x113F | 16 бит /100, литры | 30 с
+    unit_of_measurement: "L"
+    icon: mdi:fuel
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  # Интегральный расход: интегрируем л/ч по времени -> литры.
+  - platform: integration
+    id: s_fuel_total
+    name: "Топливо · Израсходовано всего (Fuel Total)"
+    sensor: s_fuel_rate
+    time_unit: h
+    integration_method: trapezoid
+    restore: true
+    unit_of_measurement: "L"
+    icon: mdi:fuel
+    accuracy_decimals: 2
+    state_class: total_increasing
+
+  # Интегральный пробег: интегрируем км/ч по времени -> километры.
+  - platform: integration
+    id: s_trip_km
+    name: "Пробег · Накоплено по CAN (Trip)"
+    sensor: s_speed
+    time_unit: h
+    integration_method: trapezoid
+    restore: true
+    unit_of_measurement: "km"
+    device_class: distance
+    icon: mdi:map-marker-distance
+    accuracy_decimals: 1
+    state_class: total_increasing
+
+  - platform: template
+    id: s_avg_l100
+    name: "Топливо · Средний расход (Avg L100)"
+    # Расчётное: 100 * литры / километры (по накопительным интеграторам).
+    unit_of_measurement: "L/100km"
+    icon: mdi:fuel
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: 30s
+    lambda: |-
+      float l = id(s_fuel_total).state, km = id(s_trip_km).state;
+      if (isnan(l) || isnan(km) || km < 1.0f) return {};
+      return 100.0f * l / km;
+
+  - platform: template
+    id: s_runtime
+    name: "Двигатель · Время работы (Runtime)"
+    # OBD-II | PID 0x1F | (A*256)+B секунд | 5 с
+    unit_of_measurement: "s"
+    device_class: duration
+    icon: mdi:timer-outline
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  # ---------------------- B. ТЕМПЕРАТУРЫ И ЖИДКОСТИ ------------------------
+  - platform: template
+    id: s_coolant
+    name: "Температура · Охлаждающая жидкость (Coolant)"
+    # OBD-II | PID 0x05 | A-40, °C | 1 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_iat
+    name: "Температура · Воздух на впуске (IAT)"
+    # OBD-II | PID 0x0F | A-40, °C | 1 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_oil_t
+    name: "Температура · Масло двигателя (Oil Temp)"
+    # OBD-II | PID 0x5C | A-40, °C | 2 с (поддерживается не всеми EDC17)
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:oil-temperature
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_ambient
+    name: "Температура · Наружный воздух, ЭБУ (Ambient ECU)"
+    # OBD-II | PID 0x46 | A-40, °C | 5 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_ambient_cluster
+    name: "Температура · Наружный воздух, щиток (Ambient Cluster)"
+    # UDS 0x22 | CAN 0x714->0x77E | DID 0x1014 | A*0.5-50, °C | 5 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_ambient_ac
+    name: "Температура · Наружный воздух, климат (Ambient AC)"
+    # UDS 0x22 | CAN 0x746->0x7B0 | DID 0x2609 | int8 * 0.5, °C | 5 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_cabin
+    name: "Температура · В салоне (Cabin)"
+    # UDS 0x22 | CAN 0x746->0x7B0 | DID 0x2613 | int16 * 0.1, °C | 5 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:home-thermometer
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_dpf_t
+    name: "DPF · Температура (DPF Temp)"
+    # Вариант 1: OBD-II PID 0x7C (если ЭБУ поддерживает), X/10-40 °C
+    # Вариант 2: UDS 0x22 DID 0x1044, 16 бит /10 - 273.1 °C | 5 с
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:air-filter
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_dpf_soot
+    name: "DPF · Масса сажи (Soot)"
+    # UDS 0x22, DID производителя. НЕ ЗАПОЛНЕНО: для Crafter 2E публично
+    # подтверждённого DID нет. Найдите сканером DID / Launch X431 и добавьте
+    # строку в таблицу JOBS + case в декодер (см. README, раздел «Сажа»).
+    unit_of_measurement: "g"
+    icon: mdi:air-filter
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_oil_level
+    name: "Масло · Уровень отн. (Oil Level)"
+    # UDS 0x22 | DID 0x11BA | 16 бит / 250 | 10 с
+    icon: mdi:oil
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_fuel_pct
+    name: "Топливо · Уровень в баке (Fuel Level)"
+    # OBD-II | PID 0x2F | A*100/255, % | 5 с
+    unit_of_measurement: "%"
+    icon: mdi:gas-station
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_fuel_l
+    name: "Топливо · Остаток литров (Fuel Liters)"
+    # Расчётное: процент * ${tank_capacity_l} / 100
+    unit_of_measurement: "L"
+    icon: mdi:gas-station
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_voltage
+    name: "Бортсеть · Напряжение ЭБУ (Volt ECU)"
+    # OBD-II | PID 0x42 | ((A*256)+B)/1000, В | 2 с
+    unit_of_measurement: "V"
+    device_class: voltage
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_voltage_bcm
+    name: "Бортсеть · Напряжение BCM (Volt BCM)"
+    # UDS 0x22 | CAN 0x710->0x77A | DID 0x2A07 | 16 бит /1000 + 4, В | 10 с
+    unit_of_measurement: "V"
+    device_class: voltage
+    accuracy_decimals: 2
+    state_class: measurement
+    update_interval: never
+
+  # ------------------------- C. EGR ----------------------------------------
+  - platform: template
+    id: s_egr_cmd
+    name: "EGR · Заданное положение (EGR Cmd)"
+    # OBD-II | PID 0x2C | A*100/255, % | 2 с
+    unit_of_measurement: "%"
+    icon: mdi:pipe-valve
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_egr_err
+    name: "EGR · Ошибка регулирования (EGR Error)"
+    # OBD-II | PID 0x2D | (A*100/128)-100, % | 2 с
+    unit_of_measurement: "%"
+    icon: mdi:pipe-valve
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  # ------------------- D. ТРАНСМИССИЯ И ДИНАМИКА ---------------------------
+  - platform: template
+    id: s_gear_ratio
+    name: "Трансмиссия · Передаточное отношение (Gear Ratio)"
+    # Расчётное: обороты / скорость (об/мин на 1 км/ч). Служит для калибровки
+    # определения передачи на механической КПП (у Crafter CKTB — МКПП, номер
+    # передачи по CAN не передаётся).
+    unit_of_measurement: "rpm/kph"
+    icon: mdi:car-shift-pattern
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: 1s
+    lambda: |-
+      float v = id(s_speed).state, r = id(s_rpm).state;
+      if (isnan(v) || isnan(r) || v < 5.0f || r < 500.0f) return {};
+      return r / v;
+
+  - platform: template
+    id: s_wheel_fl
+    name: "Колесо · Переднее левое (Wheel FL)"
+    # UDS 0x22 | CAN 0x713->0x77D (ABS) | DID 0x1800 | 16 бит /10, км/ч | 1 с
+    unit_of_measurement: "km/h"
+    device_class: speed
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+  - platform: template
+    id: s_wheel_fr
+    name: "Колесо · Переднее правое (Wheel FR)"
+    # UDS 0x22 | 0x713->0x77D | DID 0x1801 | 16 бит /10, км/ч | 1 с
+    unit_of_measurement: "km/h"
+    device_class: speed
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+  - platform: template
+    id: s_wheel_rl
+    name: "Колесо · Заднее левое (Wheel RL)"
+    # UDS 0x22 | 0x713->0x77D | DID 0x1802 | 16 бит /10, км/ч | 1 с
+    unit_of_measurement: "km/h"
+    device_class: speed
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+  - platform: template
+    id: s_wheel_rr
+    name: "Колесо · Заднее правое (Wheel RR)"
+    # UDS 0x22 | 0x713->0x77D | DID 0x1803 | 16 бит /10, км/ч | 1 с
+    unit_of_measurement: "km/h"
+    device_class: speed
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_steering
+    name: "Рулевое · Угол поворота (SAS)"
+    # ШИРОКОВЕЩАНИЕ (пассивно). ID для Crafter 2E не подтверждён публично.
+    # Типовой формат SAS: 16 бит little-endian, знаковое, 0.04375 °/LSB.
+    # Заполните обработчик в разделе «ШИРОКОВЕЩАТЕЛЬНЫЕ КАДРЫ».
+    unit_of_measurement: "°"
+    icon: mdi:steering
+    accuracy_decimals: 1
+    state_class: measurement
+    update_interval: never
+
+  # ------------------------- E. ПРОБЕГ И ДИАГНОСТИКА ------------------------
+  - platform: template
+    id: s_odo
+    name: "Пробег · Одометр (Odometer)"
+    # UDS 0x22 | DID 0x295A | 24 бита, км | 30 с
+    unit_of_measurement: "km"
+    device_class: distance
+    icon: mdi:counter
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: never
+
+  - platform: template
+    id: s_dist_mil
+    name: "Диагностика · Пробег с горящей MIL (Dist MIL)"
+    # OBD-II | PID 0x21 | (A*256)+B, км | 60 с
+    unit_of_measurement: "km"
+    device_class: distance
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_dist_cleared
+    name: "Диагностика · Пробег после сброса (Dist Cleared)"
+    # OBD-II | PID 0x31 | (A*256)+B, км | 60 с
+    unit_of_measurement: "km"
+    device_class: distance
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_dtc_count
+    name: "Диагностика · Количество кодов (DTC Count)"
+    # OBD-II | PID 0x01 | байт A, биты 0-6 | 30 с
+    icon: mdi:alert-circle-outline
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: s_can_fps
+    name: "CAN · Кадров в секунду (CAN FPS)"
+    # Служебное: счётчик всех принятых кадров шины (диагностика подключения).
+    unit_of_measurement: "fps"
+    icon: mdi:swap-horizontal
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: s_uds_timeouts
+    name: "CAN · Таймаутов UDS (UDS Timeouts)"
+    icon: mdi:timer-alert-outline
+    accuracy_decimals: 0
+    state_class: total_increasing
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: wifi_signal
+    name: "Wi-Fi · Уровень сигнала (RSSI)"
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: uptime
+    name: "Устройство · Время работы (Uptime)"
+    entity_category: diagnostic
+
+# =============================================================================
+#  ДВОИЧНЫЕ ДАТЧИКИ
+# =============================================================================
+binary_sensor:
+  - platform: template
+    id: b_ignition
+    name: "Автомобиль · Зажигание (Ignition)"
+    # Расчётное: есть ли ответы ЭБУ за последние ${bus_idle_ms} мс.
+    device_class: power
+    icon: mdi:key-variant
+
+  - platform: template
+    id: b_engine
+    name: "Двигатель · Работает (Engine Running)"
+    # Расчётное: обороты > 400 об/мин при живой шине.
+    device_class: running
+    icon: mdi:engine
+
+  - platform: template
+    id: b_mil
+    name: "Диагностика · Check Engine (MIL)"
+    # OBD-II | PID 0x01 | байт A, бит 7 (0x80)
+    device_class: problem
+
+  # --- Кузов: заполняются из раздела «ШИРОКОВЕЩАТЕЛЬНЫЕ КАДРЫ» -------------
+  # До того, как вы впишете реальные ID своего фургона, эти сущности будут
+  # в состоянии «недоступно». Это честнее, чем показывать выдуманные данные.
+  - platform: template
+    id: b_door_driver
+    name: "Двери · Водитель (Door Driver)"
+    device_class: door
+  - platform: template
+    id: b_door_pass
+    name: "Двери · Пассажир (Door Passenger)"
+    device_class: door
+  - platform: template
+    id: b_door_slide
+    name: "Двери · Сдвижная (Door Sliding)"
+    device_class: door
+  - platform: template
+    id: b_door_rear_l
+    name: "Двери · Задняя левая (Door Rear L)"
+    device_class: door
+  - platform: template
+    id: b_door_rear_r
+    name: "Двери · Задняя правая (Door Rear R)"
+    device_class: door
+  - platform: template
+    id: b_hood
+    name: "Двери · Капот (Hood)"
+    device_class: door
+
+  - platform: template
+    id: b_light_low
+    name: "Свет · Ближний (Low Beam)"
+    icon: mdi:car-light-dimmed
+  - platform: template
+    id: b_light_high
+    name: "Свет · Дальний (High Beam)"
+    icon: mdi:car-light-high
+  - platform: template
+    id: b_light_pos
+    name: "Свет · Габариты (Position)"
+    icon: mdi:car-parking-lights
+  - platform: template
+    id: b_light_fog_f
+    name: "Свет · Передние ПТФ (Fog Front)"
+    icon: mdi:car-light-fog
+  - platform: template
+    id: b_light_fog_r
+    name: "Свет · Задний ПТФ (Fog Rear)"
+    icon: mdi:car-light-fog
+  - platform: template
+    id: b_turn_l
+    name: "Свет · Поворотник левый (Turn Left)"
+    icon: mdi:arrow-left-bold
+  - platform: template
+    id: b_turn_r
+    name: "Свет · Поворотник правый (Turn Right)"
+    icon: mdi:arrow-right-bold
+  - platform: template
+    id: b_brake_light
+    name: "Свет · Стоп-сигнал (Brake Light)"
+    icon: mdi:car-brake-alert
+
+  - platform: template
+    id: b_handbrake
+    name: "Тормоз · Стояночный (Handbrake)"
+    icon: mdi:car-brake-parking
+  - platform: template
+    id: b_seatbelt
+    name: "Безопасность · Ремень не пристёгнут (Seatbelt)"
+    device_class: safety
+    icon: mdi:seatbelt
+  - platform: template
+    id: b_clutch
+    name: "Педали · Сцепление (Clutch)"
+    icon: mdi:car-shift-pattern
+  - platform: template
+    id: b_brake_pedal
+    name: "Педали · Тормоз (Brake Pedal)"
+    icon: mdi:car-brake-hold
+
+  - platform: template
+    id: b_oil_warn
+    name: "Масло · Предупреждение (Oil Warning)"
+    # Расчётное по уровню масла (DID 0x11BA) — порог калибруется под фургон.
+    device_class: problem
+    icon: mdi:oil-level
+    lambda: |-
+      if (isnan(id(s_oil_level).state)) return {};
+      return id(s_oil_level).state < 0.15f;
+
+  - platform: template
+    id: b_gps_fix
+    name: "GPS · Фиксация (GPS Fix)"
+    # Расчётное: >= 4 спутников и HDOP < 5 (модуль AT6668, NMEA GGA/GSA).
+    device_class: connectivity
+    icon: mdi:crosshairs-gps
+    lambda: |-
+      float s = id(s_sats).state, h = id(s_hdop).state;
+      if (isnan(s)) return false;
+      return (s >= 4.0f) && (!isnan(h) ? h < 5.0f : true);
+
+  - platform: status
+    name: "Связь с Home Assistant (API)"
+    entity_category: diagnostic
+
+# =============================================================================
+#  ТЕКСТОВЫЕ СЕНСОРЫ
+# =============================================================================
+text_sensor:
+  - platform: template
+    id: t_vin
+    name: "Автомобиль · VIN (VIN)"
+    # OBD-II режим 0x09 PID 0x02, многокадровый ответ ISO-TP (17 символов ASCII).
+    icon: mdi:card-account-details-outline
+    update_interval: never
+
+  - platform: template
+    id: t_dtc
+    name: "Диагностика · Коды неисправностей (DTC List)"
+    # OBD-II режим 0x03, многокадровый ответ. Формат кода: буква (P/C/B/U)
+    # из битов 7-6 первого байта + 4 шестнадцатеричные цифры.
+    icon: mdi:alert-circle-outline
+    update_interval: never
+
+  - platform: template
+    id: t_gear
+    name: "Трансмиссия · Передача (Gear)"
+    # Расчётное по s_gear_ratio. Пороги — в substitutions (gear1..gear6),
+    # калибруются по фактическим замерам на каждой передаче.
+    icon: mdi:car-shift-pattern
+    update_interval: 1s
+    lambda: |-
+      float r = id(s_rpm).state, v = id(s_speed).state;
+      if (isnan(r) || isnan(v)) return {};
+      if (r < 400.0f) return std::string("Двигатель заглушен");
+      if (v < 5.0f)  return std::string("Нейтраль / стоянка");
+      float k = r / v;
+      const float g[6] = {${gear1_ratio}, ${gear2_ratio}, ${gear3_ratio},
+                          ${gear4_ratio}, ${gear5_ratio}, ${gear6_ratio}};
+      int best = 0; float bd = 1e9f;
+      for (int i = 0; i < 6; i++) {
+        float d = fabsf(k - g[i]);
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (bd > g[best] * 0.18f) return std::string("Не определена");
+      char buf[16];
+      snprintf(buf, sizeof(buf), "%d-я", best + 1);
+      return std::string(buf);
+
+  - platform: template
+    id: t_dpf_regen
+    name: "DPF · Статус регенерации (DPF Regen)"
+    # UDS 0x22, DID производителя. НЕ ЗАПОЛНЕНО для Crafter 2E — найдите DID
+    # сканером и добавьте case в декодер (см. README).
+    icon: mdi:air-filter
+    update_interval: never
+
+  - platform: version
+    name: "Версия прошивки (ESPHome Version)"
+    entity_category: diagnostic
+
+# =============================================================================
+#  ПЕРЕКЛЮЧАТЕЛИ
+# =============================================================================
+switch:
+  - platform: template
+    id: sw_sniffer
+    name: "CAN · Сниффер, лог всех кадров (Sniffer)"
+    # Печатает в лог все кадры, кроме диагностических 0x7xx. Нужен для поиска
+    # ID дверей/света/руля. В обычной работе держите выключенным.
+    icon: mdi:magnify-scan
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    entity_category: config
+
+  - platform: template
+    id: sw_vag_uds
+    name: "CAN · Опрос VAG UDS 0x22 (VAG UDS)"
+    icon: mdi:database-search
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+
+  - platform: template
+    id: sw_modules
+    name: "CAN · Опрос других блоков (Modules)"
+    icon: mdi:chip
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+
+  - platform: template
+    id: sw_unlock
+    name: "CAN · Разблокировать опасные команды (Unlock)"
+    # Защита: без него не работают стирание ошибок и отправка произвольных
+    # кадров. Автоматически сбрасывается через 5 минут.
+    icon: mdi:lock-open-alert
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    entity_category: config
+    on_turn_on:
+      - delay: 5min
+      - switch.turn_off: sw_unlock
+
+  - platform: template
+    id: sw_sleep
+    name: "Питание · Сон при стоянке (Sleep)"
+    # ВКЛЮЧИТЕ, если устройство запитано от контакта 16 OBD (постоянный плюс
+    # от стартерной АКБ). Цикл: 15 мин сна -> проверка шины -> сон.
+    icon: mdi:sleep
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+
+# =============================================================================
+#  ЧИСЛОВЫЕ ПОЛЯ (диапазон сканера DID)
+# =============================================================================
+number:
+  - platform: template
+    id: num_scan_from
+    name: "Сканер DID · Начало (Scan From)"
+    min_value: 0
+    max_value: 65535
+    step: 1
+    initial_value: 4096      # 0x1000 — типовой диапазон измеряемых величин VAG
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+    update_interval: never
+
+  - platform: template
+    id: num_scan_to
+    name: "Сканер DID · Конец (Scan To)"
+    min_value: 0
+    max_value: 65535
+    step: 1
+    initial_value: 4351      # 0x10FF
+    optimistic: true
+    restore_value: true
+    mode: box
+    entity_category: config
+    update_interval: never
+
+# =============================================================================
+#  КНОПКИ
+# =============================================================================
+button:
+  - platform: template
+    name: "Диагностика · Прочитать коды ошибок (Read DTC)"
+    # OBD-II режим 0x03 (ReadStoredDTC). Запрос: 01 03 -> ответ 43 ...
+    icon: mdi:file-search-outline
+    on_press:
+      - lambda: |-
+          id(g_manual_req).assign({0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_tx) = ${obd_req_id};
+          id(g_manual_rx) = ${obd_resp_id};
+          id(g_manual_pending) = true;
+
+  - platform: template
+    name: "Диагностика · Прочитать VIN (Read VIN)"
+    # OBD-II режим 0x09 PID 0x02. Запрос: 02 09 02 -> многокадровый ответ 49 02 ...
+    icon: mdi:card-account-details-outline
+    on_press:
+      - lambda: |-
+          id(g_manual_req).assign({0x02, 0x09, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_tx) = ${obd_req_id};
+          id(g_manual_rx) = ${obd_resp_id};
+          id(g_manual_pending) = true;
+
+  - platform: template
+    name: "Диагностика · Стереть коды, режим 0x04 (Clear DTC 04)"
+    # OBD-II режим 0x04 ClearDiagnosticInformation. Стирает коды И заморожённые
+    # кадры, сбрасывает готовность мониторов. Требует разблокировки.
+    icon: mdi:eraser
+    entity_category: config
+    on_press:
+      - lambda: |-
+          if (!id(sw_unlock).state) {
+            ESP_LOGW("dtc", "Стирание заблокировано: включите 'Разблокировать опасные команды'");
+            return;
+          }
+          id(g_manual_req).assign({0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_tx) = ${obd_req_id};
+          id(g_manual_rx) = ${obd_resp_id};
+          id(g_manual_pending) = true;
+
+  - platform: template
+    name: "Диагностика · Стереть коды, UDS 0x14 (Clear DTC 14)"
+    # UDS ClearDiagnosticInformation: 14 FF FF FF (все группы кодов).
+    # Многим ЭБУ требуется расширенная сессия — сначала жмите кнопку
+    # «Расширенная сессия (10 03)».
+    icon: mdi:eraser-variant
+    entity_category: config
+    on_press:
+      - lambda: |-
+          if (!id(sw_unlock).state) {
+            ESP_LOGW("dtc", "Стирание заблокировано: включите 'Разблокировать опасные команды'");
+            return;
+          }
+          id(g_manual_req).assign({0x04, 0x14, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00});
+          id(g_manual_tx) = ${obd_req_id};
+          id(g_manual_rx) = ${obd_resp_id};
+          id(g_manual_pending) = true;
+
+  - platform: template
+    name: "Диагностика · Расширенная сессия 10 03 (Ext Session)"
+    # UDS DiagnosticSessionControl, extendedDiagnosticSession.
+    icon: mdi:key-chain
+    entity_category: config
+    on_press:
+      - lambda: |-
+          if (!id(sw_unlock).state) {
+            ESP_LOGW("uds", "Заблокировано: включите 'Разблокировать опасные команды'");
+            return;
+          }
+          id(g_manual_req).assign({0x02, 0x10, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_tx) = ${obd_req_id};
+          id(g_manual_rx) = ${obd_resp_id};
+          id(g_manual_pending) = true;
+
+  - platform: template
+    name: "Сервис · Показать поддерживаемые PID (Scan PIDs)"
+    # OBD-II PID 0x00/0x20/0x40/0x60/0x80 — битовые карты поддержки.
+    # Результат печатается в лог тегом [uds].
+    icon: mdi:format-list-checks
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(g_manual_req).assign({0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_tx) = ${obd_req_id};
+          id(g_manual_rx) = ${obd_resp_id};
+          id(g_manual_pending) = true;
+      - delay: 500ms
+      - lambda: |-
+          id(g_manual_req).assign({0x02, 0x01, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_pending) = true;
+      - delay: 500ms
+      - lambda: |-
+          id(g_manual_req).assign({0x02, 0x01, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_pending) = true;
+      - delay: 500ms
+      - lambda: |-
+          id(g_manual_req).assign({0x02, 0x01, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_pending) = true;
+      - delay: 500ms
+      - lambda: |-
+          id(g_manual_req).assign({0x02, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00});
+          id(g_manual_pending) = true;
+
+  - platform: template
+    name: "Сервис · Сканировать DID 0x22 (Scan DID)"
+    # Перебирает DID из диапазона [Начало..Конец] и печатает в лог все,
+    # на которые ЭБУ ответил положительно. ~30 DID/с.
+    icon: mdi:radar
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(g_scan_cur) = (uint16_t) id(num_scan_from).state;
+          id(g_scan_active) = true;
+          ESP_LOGI("uds", "Старт сканирования DID 0x%04X..0x%04X",
+                   (unsigned) id(num_scan_from).state, (unsigned) id(num_scan_to).state);
+
+  - platform: template
+    name: "Сервис · Остановить сканирование (Scan Stop)"
+    icon: mdi:stop-circle-outline
+    entity_category: config
+    on_press:
+      - lambda: 'id(g_scan_active) = false;'
+
+  - platform: template
+    name: "Сервис · Сбросить список неподдерживаемых (Reset Disabled)"
+    # Заново включает опрос всех PID/DID, отключённых автоматически.
+    icon: mdi:refresh
+    entity_category: config
+    on_press:
+      - lambda: 'id(g_reset_disabled) = true;'
+
+  - platform: restart
+    name: "Устройство · Перезагрузить (Restart)"
+    entity_category: config
