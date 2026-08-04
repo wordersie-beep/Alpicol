@@ -75,9 +75,23 @@ substitutions:
   bus_idle_ms: "60000"         # нет ответов дольше -> считаем зажигание выключенным
   bus_map_size: "160"          # сколько различных CAN ID помнит сниффер
 
+  # --- Защита контроллера CAN от ухода в bus-off ---------------------------
+  # На спящей шине наш кадр никто не подтверждает (нет ACK). Контроллер TWAI
+  # повторяет его автоматически, счётчик ошибок передачи растёт по 8 за
+  # попытку и на 256 контроллер уходит в состояние bus-off. Компонент
+  # esp32_can в ESPHome из bus-off САМ НЕ ВЫХОДИТ (проверено по исходникам:
+  # twai_initiate_recovery нигде не вызывается) — устройство глохнет
+  # насовсем до перезагрузки. Поэтому: на молчащей шине не передаём вообще,
+  # только редкая одиночная проба с экспоненциальным откатом.
+  bus_silent_ms: "30000"       # нет НИ ОДНОГО кадра дольше -> шина спит
+  probe_min_ms: "5000"         # начальная пауза между пробами
+  probe_max_ms: "600000"       # предельная пауза между пробами (10 мин)
+  pending_max: "20"            # сколько раз подряд терпим NRC 0x78
+
   # --- Охрана --------------------------------------------------------------
   park_radius_m: "50"          # смещение от точки постановки, при котором тревога
   wake_hold_ms: "120000"       # сколько держать признак «шину разбудили», мс
+  arm_grace_ms: "60000"        # «окно тишины» после постановки, тревога не срабатывает
 
   # --- Калибровка расчётной передачи (об/мин на 1 км/ч) --------------------
   # Снимите "Трансмиссия · Передаточное отношение (Gear Ratio)" на каждой передаче
@@ -108,7 +122,12 @@ esphome:
             if (id(g_park_lat) != 0.0f || id(g_park_lon) != 0.0f) {
               id(s_park_lat).publish_state(id(g_park_lat));
               id(s_park_lon).publish_state(id(g_park_lon));
+              // Точка из флеша — полноценная точка отсчёта. Без этого после
+              // перезагрузки под охраной смещение считалось бы от нового
+              // места, то есть от места, куда фургон уже увезли.
+              id(g_park_valid) = true;
             }
+            id(g_arm_ms) = millis();   // «окно тишины» и после перезагрузки
 
 esp32:
   board: m5stack-atom
@@ -284,6 +303,15 @@ canbus:
               // ---------- 2. отрицательный ответ (NRC) ----------
               if (p[0] == 0x7F && p.size() >= 3) {
                 if (p[2] == 0x78) {                // requestCorrectlyReceived-ResponsePending
+                  // Ждём дальше, но не бесконечно: зациклившийся блок иначе
+                  // навсегда заблокировал бы диспетчер.
+                  if (++id(g_pending_cnt) > ${pending_max}) {
+                    ESP_LOGW("uds", "ЭБУ бесконечно отвечает 0x78 на 0x%04X — бросаем",
+                             id(g_pid));
+                    id(g_result) = 4;
+                    id(g_busy) = false;
+                    return;
+                  }
                   id(g_sent_ms) = millis();
                   return;                          // ЭБУ просит подождать — не сбрасываем busy
                 }
@@ -299,6 +327,9 @@ canbus:
               id(g_result) = 1;                    // положительный ответ
               id(g_busy) = false;
               id(g_last_ok_ms) = millis();
+              id(g_ever_ok) = true;                // без этого первые 60 с после
+                                                   // включения «зажигание» считалось
+                                                   // бы включённым при millis() < 60000
 
               // =====================================================================
               //  3. ДЕКОДИРОВАНИЕ: OBD-II режим 0x01 (положительный ответ = 0x41)
@@ -502,8 +533,12 @@ canbus:
                   snprintf(code, sizeof(code), "%c%d%X%X%X",
                            letters[(b1 >> 6) & 0x03], (b1 >> 4) & 0x03,
                            b1 & 0x0F, (b2 >> 4) & 0x0F, b2 & 0x0F);
-                  if (!out.empty()) out += ", ";
-                  if (out.size() < 230) out += code;
+                  // Ограничение состояния сущности Home Assistant — 255 байт,
+                  // поэтому и разделитель, и код добавляем только если влезаем.
+                  if (out.size() < 230) {
+                    if (!out.empty()) out += ", ";
+                    out += code;
+                  }
                   cnt++;
                 }
                 if (out.empty()) out = "Ошибок нет";
@@ -550,6 +585,11 @@ canbus:
               // НЕ ЗНАЯ идентификаторов кузовных кадров. Главный охранный
               // признак, не требующий реверс-инжиниринга.
               id(g_last_frame_ms) = millis();
+              // Шина ожила — сбрасываем откат проб, чтобы полноценный опрос
+              // возобновился немедленно, а не через накопленную паузу.
+              id(g_probe_ms) = ${probe_min_ms};
+              id(g_next_probe_ms) = millis();
+              id(g_tx_fail) = 0;
 
               // Фильтр: собственные диагностические ответы (0x7xx) не изучаем.
               if ((can_id & 0x700) == 0x700) return;
@@ -779,7 +819,7 @@ globals:
     restore_value: false
     initial_value: 'false'
   - id: g_scan_cur
-    type: uint16_t
+    type: uint32_t
     restore_value: false
     initial_value: '0'
   - id: g_reset_disabled  # флаг: заново включить все отключённые PID
@@ -831,6 +871,44 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'
+  - id: g_arm_ms          # момент постановки на охрану («окно тишины»)
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_park_valid      # точка отсчёта смещения получена по реальной фиксации
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_ever_fix        # GPS хотя бы раз ловил спутники после включения
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+
+  # --- Состояние шины и защита от bus-off -----------------------------------
+  - id: g_ever_ok         # был ли хоть один успешный ответ ЭБУ после включения
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_was_alive       # предыдущее состояние «зажигание включено»
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: g_probe_ms        # текущая пауза между пробами молчащей шины
+    type: uint32_t
+    restore_value: false
+    initial_value: '${probe_min_ms}'
+  - id: g_next_probe_ms   # когда разрешена следующая проба
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: g_tx_fail         # подряд неудачных попыток передачи (признак bus-off)
+    type: int
+    restore_value: false
+    initial_value: '0'
+  - id: g_pending_cnt     # сколько раз подряд ЭБУ ответил NRC 0x78
+    type: int
+    restore_value: false
+    initial_value: '0'
 
 # =============================================================================
 #  ДИСПЕТЧЕР ОПРОСА
@@ -946,8 +1024,13 @@ interval:
               id(g_iso_active) = false;
               id(g_timeouts)++;
               id(g_result) = 0;
+              // Молчание на СПЯЩЕЙ шине — это норма (машина заглушена), а не
+              // признак неподдерживаемого PID. Иначе за пару минут стоянки
+              // отключились бы все задачи разом, включая обороты, и телеметрия
+              // не восстановилась бы уже никогда — только перезагрузкой.
+              bool silent = (now - id(g_last_frame_ms)) > ${bus_silent_ms};
               int i = id(g_job_idx);
-              if (i >= 0 && i < NJOBS && ++fails[i] >= 10) {
+              if (!silent && i >= 0 && i < NJOBS && ++fails[i] >= 10) {
                 disabled[i] = true;
                 ESP_LOGI("uds", "Отключён опрос: сервис 0x%02X PID/DID 0x%04X (нет ответа)",
                          JOBS[i].svc, JOBS[i].pid);
@@ -957,8 +1040,17 @@ interval:
             }
           }
 
+          // Живость шины нужна и ручным операциям ниже: передача в спящую
+          // шину уводит контроллер в bus-off (см. пункт 5).
+          bool bus_silent = (now - id(g_last_frame_ms)) > ${bus_silent_ms};
+
           // -------- 3. приоритет: ручной внеочередной запрос -----------------
           if (id(g_manual_pending)) {
+            if (bus_silent) {
+              id(g_manual_pending) = false;
+              ESP_LOGW("uds", "Запрос отменён: шина молчит, включите зажигание");
+              return;
+            }
             id(g_manual_pending) = false;
             id(g_job_idx) = -1;
             id(g_tx_id) = id(g_manual_tx);
@@ -973,9 +1065,17 @@ interval:
           }
 
           // -------- 4. сканер DID (сервис 0x22, перебор) ---------------------
+          if (id(g_scan_active) && bus_silent) {
+            id(g_scan_active) = false;
+            ESP_LOGW("uds", "Сканирование остановлено: шина молчит, включите зажигание");
+          }
           if (id(g_scan_active)) {
-            uint16_t to = (uint16_t) id(num_scan_to).state;
-            if (id(g_scan_cur) > to) {
+            // Без защиты от NaN и от границы 0xFFFF сканер зацикливался бы:
+            // счётчик переполнялся и условие остановки не выполнялось никогда.
+            float to_f = id(num_scan_to).state;
+            uint32_t to = (isnan(to_f) || to_f < 0.0f) ? 0u :
+                          (to_f > 65535.0f ? 65535u : (uint32_t) to_f);
+            if ((uint32_t) id(g_scan_cur) > to) {
               id(g_scan_active) = false;
               ESP_LOGI("uds", "Сканирование DID завершено");
             } else {
@@ -997,16 +1097,49 @@ interval:
             }
           }
 
-          // -------- 5. плановый опрос (карусель по таблице) -------------------
-          bool bus_dead = (now - id(g_last_ok_ms)) > ${bus_idle_ms};
+          // -------- 5. молчащая шина: только редкая одиночная проба -----------
+          // Критично для режима 24/7. Подробности — в substitutions выше:
+          // передача в спящую шину гарантированно уводит контроллер в bus-off,
+          // а выйти из него ESPHome не умеет. Поэтому пока нет кадров —
+          // не передаём ничего, кроме пробы с экспоненциальным откатом
+          // ${probe_min_ms} -> ${probe_max_ms} мс.
+          if (bus_silent) {
+            if ((int32_t)(now - id(g_next_probe_ms)) < 0) return;
+
+            std::vector<uint8_t> req(8, 0x00);
+            req[0] = 0x02; req[1] = 0x01; req[2] = 0x0C;   // обороты
+            id(g_job_idx) = -1;
+            id(g_pid) = 0x0C;
+            id(g_tx_id) = ${obd_req_id};
+            id(g_rx_id) = ${obd_resp_id};
+            id(g_iso).clear();
+            id(g_iso_active) = false;
+            id(g_pending_cnt) = 0;
+            if (id(can_obd)->send_data(id(g_tx_id), false, false, req) != canbus::ERROR_OK) {
+              // Передача не принята драйвером — почти наверняка bus-off.
+              // Паузу НЕ увеличиваем: надо быстро подтвердить диагноз.
+              id(g_next_probe_ms) = now + ${probe_min_ms};
+              if (++id(g_tx_fail) >= 3) {
+                ESP_LOGE("can", "Контроллер CAN не передаёт (bus-off) — перезагрузка");
+                id(btn_restart).press();
+              }
+            } else {
+              id(g_tx_fail) = 0;
+              id(g_busy) = true;
+              id(g_sent_ms) = now;
+              id(g_next_probe_ms) = now + id(g_probe_ms);
+              uint32_t next = id(g_probe_ms) * 2;
+              id(g_probe_ms) = (next > ${probe_max_ms}) ? (uint32_t) ${probe_max_ms} : next;
+            }
+            return;
+          }
+
+          // -------- 6. плановый опрос (карусель по таблице) -------------------
           for (int k = 0; k < NJOBS; k++) {
             int i = (rr + k) % NJOBS;
             if (disabled[i]) continue;
             if (JOBS[i].grp == 1 && !id(sw_vag_uds).state) continue;
             if (JOBS[i].grp == 2 && !id(sw_modules).state) continue;
-            // Шина «спит» (зажигание выключено): опрашиваем один PID раз в 10 с,
-            // чтобы не гнать ЭБУ в bus-off из-за отсутствия ACK и не сажать АКБ.
-            if (bus_dead && !(JOBS[i].svc == 0x01 && JOBS[i].pid == 0x0C)) continue;
             if ((int32_t)(now - due[i]) < 0) continue;
 
             std::vector<uint8_t> req(8, 0x00);   // дополнение нулями до 8 байт (ISO 15765-4)
@@ -1024,11 +1157,19 @@ interval:
             id(g_rx_id) = JOBS[i].rx;
             id(g_iso).clear();
             id(g_iso_active) = false;
-            id(can_obd)->send_data(JOBS[i].tx, false, false, req);
+            id(g_pending_cnt) = 0;
+            due[i] = now + JOBS[i].period;
+            rr = i + 1;
+            if (id(can_obd)->send_data(JOBS[i].tx, false, false, req) != canbus::ERROR_OK) {
+              if (++id(g_tx_fail) >= 3) {
+                ESP_LOGE("can", "Контроллер CAN не передаёт (bus-off) — перезагрузка");
+                id(btn_restart).press();
+              }
+              return;
+            }
+            id(g_tx_fail) = 0;
             id(g_busy) = true;
             id(g_sent_ms) = now;
-            due[i] = now + (bus_dead ? 10000 : JOBS[i].period);
-            rr = i + 1;
             return;
           }
 
@@ -1039,14 +1180,33 @@ interval:
           id(s_can_fps).publish_state((float) id(g_frame_cnt));
           id(g_frame_cnt) = 0;
           id(s_uds_timeouts).publish_state((float) id(g_timeouts));
-          bool alive = (millis() - id(g_last_ok_ms)) < ${bus_idle_ms};
+
+          // «Зажигание включено» = ЭБУ отвечал недавно. Флаг g_ever_ok
+          // обязателен: без него первые 60 секунд после включения питания
+          // millis() - 0 < 60000 давало бы ложное «зажигание включено»
+          // со всеми последствиями — вплоть до ложной тревоги на старте.
+          bool alive = id(g_ever_ok) && (millis() - id(g_last_ok_ms)) < ${bus_idle_ms};
           id(b_ignition).publish_state(alive);
           float rpm = id(s_rpm).state;
           id(b_engine).publish_state(alive && !isnan(rpm) && rpm > 400.0f);
 
+          // Машину заглушили: обнуляем скорость и расход. Иначе интегратор
+          // ESPHome при следующем ответе ЭБУ посчитает площадь за ВСЁ время
+          // стоянки по последнему значению — после ночи это десятки лишних
+          // километров пробега и литров топлива.
+          if (id(g_was_alive) && !alive) {
+            id(s_speed).publish_state(0.0f);
+            id(s_fuel_rate).publish_state(0.0f);
+          }
+          id(g_was_alive) = alive;
+
           // --- GPS: возраст последней фиксации (работает 24/7) ---
-          if (id(b_gps_fix).state) id(g_last_fix_ms) = millis();
-          id(s_fix_age).publish_state((millis() - id(g_last_fix_ms)) / 1000.0f);
+          if (id(b_gps_fix).state) {
+            id(g_last_fix_ms) = millis();
+            id(g_ever_fix) = true;
+          }
+          if (id(g_ever_fix))
+            id(s_fix_age).publish_state((millis() - id(g_last_fix_ms)) / 1000.0f);
 
           // --- Признак движения: по GPS или по CAN, что доступно ---
           float gv = id(s_gps_speed).state;
@@ -1073,8 +1233,23 @@ interval:
           // Равнопромежуточная проекция: на дистанциях в сотни метров ошибка
           // меньше метра, а тригонометрии втрое меньше, чем в гаверсинусе.
           float la = id(s_lat).state, lo = id(s_lon).state;
-          if (id(b_gps_fix).state && !isnan(la) && !isnan(lo) &&
-              (id(g_park_lat) != 0.0f || id(g_park_lon) != 0.0f)) {
+          bool have_pos = id(b_gps_fix).state && !isnan(la) && !isnan(lo);
+
+          // Ставили на охрану без спутников — точки отсчёта нет. Как только
+          // фиксация появилась, берём её за точку отсчёта. Без этого сравнение
+          // шло бы с координатами ПРОШЛОЙ стоянки и давало мгновенную ложную
+          // тревогу «смещение с места».
+          if (id(sw_armed).state && !id(g_park_valid) && have_pos) {
+            id(g_park_lat) = la;
+            id(g_park_lon) = lo;
+            id(g_park_valid) = true;
+            id(s_park_lat).publish_state(la);
+            id(s_park_lon).publish_state(lo);
+            id(s_park_dist).publish_state(0.0f);
+            ESP_LOGI("alarm", "Точка отсчёта уточнена по первой фиксации: %.6f, %.6f", la, lo);
+          }
+
+          if (have_pos && id(g_park_valid)) {
             float dlat = (la - id(g_park_lat)) * 110540.0f;
             float dlon = (lo - id(g_park_lon)) * 111320.0f * cosf(la * 0.01745329f);
             float dist = sqrtf(dlat * dlat + dlon * dlon);
@@ -1083,7 +1258,13 @@ interval:
           }
 
           // --- Постановка диагноза ---------------------------------------------
-          if (id(sw_armed).state && !id(b_alarm).state) {
+          // «Окно тишины» после постановки обязательно: охрану обычно включают
+          // сразу после того, как заглушили двигатель, и шина ещё несколько
+          // десятков секунд считается живой. Без окна тревога срабатывала бы
+          // в момент постановки.
+          bool armed_settled = id(sw_armed).state &&
+                               (millis() - id(g_arm_ms)) > ${arm_grace_ms};
+          if (armed_settled && !id(b_alarm).state) {
             const char *reason = nullptr;
             if (moving)                     reason = "Движение по GPS";
             else if (id(b_displaced).state) reason = "Смещение с места стоянки";
@@ -1765,6 +1946,9 @@ binary_sensor:
     on_release:
       # Зажигание выключили — запоминаем, где фургон встал.
       - lambda: |-
+          // Под охраной точку отсчёта не трогаем: иначе угонщик, включив и
+          // выключив зажигание, обнулил бы накопленное смещение.
+          if (id(sw_armed).state) return;
           float la = id(s_lat).state, lo = id(s_lon).state;
           if (!isnan(la) && !isnan(lo) && (la != 0.0f || lo != 0.0f)) {
             id(g_park_lat) = la;
@@ -2010,22 +2194,32 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - lambda: |-
+          id(g_arm_ms) = millis();          // старт «окна тишины»
+          id(g_park_valid) = false;
           float la = id(s_lat).state, lo = id(s_lon).state;
-          if (!isnan(la) && !isnan(lo) && (la != 0.0f || lo != 0.0f)) {
+          if (id(b_gps_fix).state && !isnan(la) && !isnan(lo)) {
             id(g_park_lat) = la;
             id(g_park_lon) = lo;
+            id(g_park_valid) = true;
             id(s_park_lat).publish_state(la);
             id(s_park_lon).publish_state(lo);
+            ESP_LOGI("alarm", "Охрана включена, точка отсчёта: %.6f, %.6f", la, lo);
+          } else {
+            // Спутников нет — точку возьмём при первой же фиксации.
+            ESP_LOGI("alarm", "Охрана включена, ждём фиксацию GPS для точки отсчёта");
           }
+          // Сбрасываем ВСЕ источники, иначе защёлкнутое ранее «шину разбудили»
+          // сработало бы сразу после постановки.
           id(b_alarm).publish_state(false);
           id(b_displaced).publish_state(false);
+          id(b_bus_wake).publish_state(false);
           id(s_park_dist).publish_state(0.0f);
           id(t_alarm_reason).publish_state("Охрана включена");
-          ESP_LOGI("alarm", "Охрана включена, точка отсчёта: %.6f, %.6f",
-                   id(g_park_lat), id(g_park_lon));
     on_turn_off:
       - lambda: |-
           id(b_alarm).publish_state(false);
+          id(b_bus_wake).publish_state(false);
+          id(g_park_valid) = false;
           id(t_alarm_reason).publish_state("Охрана снята");
           ESP_LOGI("alarm", "Охрана снята");
 
@@ -2290,5 +2484,8 @@ button:
       - lambda: 'id(g_reset_disabled) = true;'
 
   - platform: restart
+    id: btn_restart
     name: "Устройство · Перезагрузить (Restart)"
+    # Нажимается автоматически при обнаружении bus-off: переустановка драйвера
+    # TWAI — единственный доступный из ESPHome способ выйти из этого состояния.
     entity_category: config

@@ -65,15 +65,23 @@ HEAD = r"""
 #include <initializer_list>
 using std::isnan;
 static uint32_t millis() { return 0; }
+#define ESP_LOGD(t, ...) do { (void) sizeof(t); } while (0)
 #define ESP_LOGI(t, ...) do { (void) sizeof(t); } while (0)
 #define ESP_LOGW(t, ...) do { (void) sizeof(t); } while (0)
+#define ESP_LOGE(t, ...) do { (void) sizeof(t); } while (0)
+namespace canbus { enum Error { ERROR_OK = 0, ERROR_FAIL = 1 }; }
 template<class T> struct Global { T v{}; T &value() { return v; } };
 struct Sensor { float state = NAN; void publish_state(float) {} };
 struct BinarySensor { bool state = false; void publish_state(bool) {} };
 struct TextSensor { void publish_state(const std::string &) {} };
 struct Switch { bool state = false; };
 struct Number { float state = 0; };
-struct Canbus { int send_data(uint32_t, bool, bool, const std::vector<uint8_t> &) { return 0; } };
+struct Button { void press() {} };
+struct Canbus {
+  canbus::Error send_data(uint32_t, bool, bool, const std::vector<uint8_t> &) {
+    return canbus::ERROR_OK;
+  }
+};
 """
 
 DECL_RE = re.compile(r"^static\s+([A-Za-z_][\w:<>, ]*?)\s*\*const\s+(\w+)\s*=")
@@ -86,6 +94,7 @@ def stub_for(name, cpp_type):
         inner = cpp_type[cpp_type.index("<") + 1:cpp_type.rindex(">")]
         return f"static Global<{inner}> *const {name} = new Global<{inner}>();"
     for marker, tpl in (
+        ("Button",       "static Button *const {} = new Button();"),
         ("BinarySensor", "static BinarySensor *const {} = new BinarySensor();"),
         ("TextSensor",   "static TextSensor *const {} = new TextSensor();"),
         ("Sensor",       "static Sensor *const {} = new Sensor();"),

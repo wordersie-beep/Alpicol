@@ -97,15 +97,21 @@ automation:
       - condition: state
         entity_id: binary_sensor.vw_crafter_gps_fix
         state: "on"
+      # Страховка от записи нулевых координат: без неё при кратковременном
+      # unknown на карту попала бы точка 0,0 в Гвинейском заливе.
+      - condition: template
+        value_template: >
+          {{ states('sensor.vw_crafter_gps_lat') | float(0) | abs > 0.0001 and
+             states('sensor.vw_crafter_gps_lon') | float(0) | abs > 0.0001 }}
     actions:
       - action: device_tracker.see
         data:
           dev_id: furgon_crafter
           host_name: "Фургон Crafter"
           source_type: gps
-          gps:
-            - "{{ states('sensor.vw_crafter_gps_lat') | float }}"
-            - "{{ states('sensor.vw_crafter_gps_lon') | float }}"
+          gps: >
+            {{ [ states('sensor.vw_crafter_gps_lat') | float(0),
+                 states('sensor.vw_crafter_gps_lon') | float(0) ] }}
           gps_accuracy: >
             {{ (states('sensor.vw_crafter_gps_hdop') | float(99) * 5) | round(0) }}
           battery: 100
@@ -177,6 +183,9 @@ automation:
       # Устройство перезагрузилось / вернулось на связь — восстанавливаем режим.
       - trigger: state
         entity_id: binary_sensor.vw_crafter_home_assistant_api
+        from:
+          - "off"
+          - "unavailable"
         to: "on"
       # Страховка на случай пропущенных событий.
       - trigger: time_pattern
@@ -428,7 +437,9 @@ automation:
     triggers:
       - trigger: state
         entity_id: binary_sensor.vw_crafter_home_assistant_api
-        to: "off"
+        to:
+          - "off"
+          - "unavailable"
         for: "00:30:00"
     actions:
       - action: notify.mobile_app_home
