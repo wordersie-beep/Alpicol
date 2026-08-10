@@ -1,0 +1,266 @@
+# =============================================================================
+#  70_ui_status — светодиод состояния, физическая кнопка, управление из HA
+# =============================================================================
+
+globals:
+  - id: maintenance_until
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+light:
+  # Встроенный SK6812 на M5 ATOM Lite. internal: true — светодиод управляется
+  # только логикой ниже, отдельной сущностью в HA он не нужен.
+  - platform: esp32_rmt_led_strip
+    id: status_led
+    pin: GPIO27
+    num_leds: 1
+    chipset: SK6812
+    rgb_order: GRB
+    internal: true
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+
+binary_sensor:
+  # Кнопка на лицевой панели. GPIO39 — вход без внутренней подтяжки,
+  # на плате ATOM Lite подтяжка внешняя, поэтому mode: input.
+  - platform: gpio
+    pin:
+      number: GPIO39
+      mode:
+        input: true
+      inverted: true
+    id: front_button
+    internal: true
+    filters:
+      - delayed_on: 30ms
+    on_click:
+      # --- Короткое нажатие: внеочередное обновление данных ---
+      - min_length: 30ms
+        max_length: 1s
+        then:
+          - logger.log: "Кнопка: запрошено обновление данных"
+          - script.execute: force_refresh
+      # --- Длинное: режим обслуживания на 10 минут (окно для OTA) ---
+      - min_length: 3s
+        max_length: 8s
+        then:
+          - logger.log: "Кнопка: включён режим обслуживания на 10 минут"
+          - switch.turn_on: maintenance_mode
+      # --- Очень длинное: перезагрузка ---
+      - min_length: 10s
+        max_length: 30s
+        then:
+          - logger.log: "Кнопка: перезагрузка по требованию"
+          - button.press: btn_restart
+
+switch:
+  # Разрешение на сброс DTC. Автоматически выключается через 60 секунд —
+  # случайно нажать кнопку сброса в приложении невозможно.
+  - platform: template
+    name: "Allow DTC Reset"
+    id: allow_dtc_reset
+    icon: mdi:lock-open-alert
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - logger.log: "Сброс DTC разрешён на 60 секунд"
+      - delay: 60s
+      - switch.turn_off: allow_dtc_reset
+
+  # Режим сниффера: планировщик полностью прекращает передачу.
+  # ВАЖНО: это программный запрет. Аппаратный listen-only режим контроллера
+  # TWAI в ESPHome не настраивается, см. README, раздел «Отступления».
+  - platform: template
+    name: "Sniffer Mode"
+    id: sniffer_mode
+    icon: mdi:radar
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'id(sniffer_on) = true;'
+      - logger.log: "Режим сниффера: передача в шину прекращена"
+    on_turn_off:
+      - lambda: 'id(sniffer_on) = false;'
+
+  # Режим обслуживания: повышенный приоритет OTA, синяя индикация.
+  - platform: template
+    name: "Maintenance Mode"
+    id: maintenance_mode
+    icon: mdi:wrench
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'id(maintenance_until) = millis() + 600000UL;'
+      - delay: 10min
+      - switch.turn_off: maintenance_mode
+    on_turn_off:
+      - lambda: 'id(maintenance_until) = 0;'
+
+  - platform: template
+    name: "Verbose Logging"
+    id: verbose_logging
+    icon: mdi:text-search
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - logger.set_level:
+          level: DEBUG
+    on_turn_off:
+      - logger.set_level:
+          level: INFO
+
+button:
+  - platform: restart
+    name: "Restart"
+    id: btn_restart
+    entity_category: config
+
+  # ---- Сброс кодов неисправностей (Mode 04) -------------------------------
+  #  ПРЕДУПРЕЖДЕНИЕ: сбрасывает не только Check Engine, но и мониторы
+  #  готовности (readiness). Они набираются 50-150 км смешанного цикла,
+  #  без них автомобиль не проходит NCT/DoE. См. README.
+  - platform: template
+    name: "Reset DTC"
+    id: btn_reset_dtc
+    icon: mdi:engine-off
+    entity_category: config
+    on_press:
+      - lambda: |-
+          // Ступень 1: должно быть выдано явное разрешение
+          if (!id(allow_dtc_reset).state) {
+            ESP_LOGW("dtc", "Сброс отклонён: не включён переключатель "
+                            "'Allow DTC Reset'");
+            return;
+          }
+          // Ступень 2: запрет на ходу и в аварийном режиме
+          if (id(vehicle_speed).has_state() && id(vehicle_speed).state > 0) {
+            ESP_LOGW("dtc", "Сброс отклонён: автомобиль движется");
+            return;
+          }
+          if (id(op_mode) == 3 || id(op_mode) == 4) {
+            ESP_LOGW("dtc", "Сброс отклонён: текущий режим это запрещает");
+            return;
+          }
+          // Ступень 3: сохраняем снимок ошибок, чтобы информация не пропала
+          ESP_LOGW("dtc", "СНИМОК ПЕРЕД СБРОСОМ: %s", id(dtc_buf).c_str());
+          std::vector<uint8_t> f = {0x02, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+          id(pcan).send_data(0x7DF, false, f);
+          id(cnt_tx)++;
+          ESP_LOGW("dtc", "Отправлен Mode 04 — коды неисправностей сброшены");
+      - switch.turn_off: allow_dtc_reset
+
+  - platform: template
+    name: "Read DTC"
+    id: btn_read_dtc
+    icon: mdi:format-list-bulleted
+    on_press:
+      - script.execute: read_dtc
+
+  - platform: template
+    name: "Read Freeze Frame"
+    icon: mdi:camera-timer
+    entity_category: diagnostic
+    on_press:
+      - lambda: |-
+          if (id(op_mode) == 3 || id(op_mode) == 4) return;
+          // Mode 02, PID 0x00, кадр 0x00 — стоп-кадр последней ошибки
+          std::vector<uint8_t> f = {0x03, 0x02, 0x00, 0x00, 0x55, 0x55, 0x55, 0x55};
+          id(pcan).send_data(0x7DF, false, f);
+          id(cnt_tx)++;
+
+  - platform: template
+    name: "Refresh Now"
+    icon: mdi:refresh
+    on_press:
+      - script.execute: force_refresh
+
+  # Выгрузка таблицы наблюдаемых CAN-ID — основа для декодирования
+  # широковещательного трафика.
+  - platform: template
+    name: "Dump CAN IDs"
+    icon: mdi:file-table
+    entity_category: diagnostic
+    on_press:
+      - lambda: |-
+          ESP_LOGW("sniff", "=== Таблица наблюдаемых CAN-ID (%d шт.) ===",
+                   (int) id(id_table).size());
+          for (auto &kv : id(id_table))
+            ESP_LOGW("sniff", "0x%03X : %u кадров", (unsigned) kv.first,
+                     (unsigned) kv.second);
+          ESP_LOGW("sniff", "=== конец таблицы ===");
+
+  - platform: template
+    name: "Clear CAN ID Table"
+    icon: mdi:table-remove
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(id_table).clear();'
+
+  # Перебор заводских DID — единственный честный способ их найти.
+  - platform: template
+    name: "Scan DID"
+    icon: mdi:magnify-scan
+    entity_category: diagnostic
+    on_press:
+      - script.execute: scan_dids
+
+  - platform: template
+    name: "Reset Trip"
+    icon: mdi:map-marker-off
+    on_press:
+      - lambda: |-
+          id(trip_km) = 0.0f;
+          id(trip_fuel_l) = 0.0f;
+
+interval:
+  # ===========================================================================
+  #  Индикация состояния
+  # ===========================================================================
+  #  Приоритет сверху вниз: ошибка > сниффер > прожиг > обслуживание >
+  #  поиск GPS/нет CAN > стоянка > всё в норме.
+  - interval: 1s
+    then:
+      # Состояние Wi-Fi проверяем штатным условием ESPHome, а не через
+      # косвенные признаки вроде наличия значения RSSI.
+      - if:
+          condition:
+            not:
+              wifi.connected:
+          then:
+            - lambda: |-
+                auto call = id(status_led).turn_on();
+                call.set_rgb(1.0f, 0.0f, 0.0f);
+                call.set_brightness(0.25f);
+                call.set_transition_length(0);
+                call.perform();
+          else:
+            - lambda: |-
+                float r = 0, g = 0, b = 0;
+                bool phase = (millis() / 500) % 2;   // для мигающих режимов
+
+                if (id(sniffer_on)) {
+                  r = phase ? 0.6f : 0.0f; b = phase ? 1.0f : 0.0f;   // фиолетовый
+                } else if (id(dpf_regen_active).state) {
+                  float k = phase ? 1.0f : 0.2f;
+                  r = k; g = k; b = k;                               // белый
+                } else if (id(maintenance_mode).state) {
+                  b = phase ? 1.0f : 0.2f;                           // синий
+                } else if (id(op_mode) == 3) {
+                  r = phase ? 1.0f : 0.0f;                           // аварийный
+                } else if (!id(can_online).state || !id(gps_valid).state) {
+                  if (id(op_mode) == 0) { r = 1.0f; g = 0.35f; }     // оранжевый
+                  else { r = 1.0f; g = 0.7f; }                       // жёлтый
+                } else {
+                  g = 1.0f;                                          // зелёный
+                }
+
+                auto call = id(status_led).turn_on();
+                call.set_rgb(r, g, b);
+                call.set_brightness(0.25f);
+                call.set_transition_length(0);
+                call.perform();

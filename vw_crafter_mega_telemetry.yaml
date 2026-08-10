@@ -1,0 +1,169 @@
+# =============================================================================
+#  VW Crafter 2013 (2E / CKTB 2.0 TDI, EDC17) — телеметрия в Home Assistant
+#  Корневой файл: только подстановки и подключение пакетов.
+#  Вся логика — в packages/. См. docs/PROMPT_v3.md и docs/PID_MAP.md
+# =============================================================================
+#  ВАЖНО ПРО ПИТАНИЕ:
+#  Модуль питается от БЫТОВОГО банка 190 Ач, а не от OBD pin 16.
+#  С OBD берутся только CAN-H (pin 6), CAN-L (pin 14), масса (pin 4/5)
+#  и замер напряжения KL30 (pin 16) через делитель на ADC.
+#  Обоснование и схема — docs/HARDWARE.md
+# =============================================================================
+
+substitutions:
+  # ---- Идентификация устройства -------------------------------------------
+  device_name: "crafter"
+  device_friendly: "Crafter"
+  device_comment: "Телеметрия VW Crafter 2013 (OBD2/UDS + GPS)"
+
+  # ---- Эталонный VIN (сверяется с Mode 09, расхождение = предупреждение) ---
+  expected_vin: "WV1ZZZ2EZD6029443"
+
+  # ---- Делитель напряжения KL30 (100 кОм / 22 кОм) ------------------------
+  # Коэффициент = (100 + 22) / 22 = 5.545.
+  # Точная подстройка выполняется на месте через number "ADC Offset".
+  adc_divider: "5.545"
+
+  # ---- Пороги конечного автомата режимов ----------------------------------
+  # Гистерезис обязателен, иначе автомат дребезжит на границе.
+  volt_engine_on: "13.20"      # выше — генератор работает, двигатель запущен
+  volt_engine_off: "12.90"     # ниже — двигатель заглушен
+  volt_emergency: "11.90"      # ниже (на стоянке, 5 мин) — аварийный режим
+  volt_crank_warn: "9.60"      # просадка при прокрутке ниже — АКБ на пределе
+
+  # ---- Тайминги CAN --------------------------------------------------------
+  can_poll_period: "250ms"     # шаг планировщика запросов
+  can_timeout_ms: "1000"       # N_Bs: ожидание ответа на запрос
+  can_cf_timeout_ms: "150"     # N_Cr: ожидание Consecutive Frame
+  can_offline_after_s: "30"    # молчание шины дольше — считаем стоянкой
+
+  # ---- Пороги охраны -------------------------------------------------------
+  theft_speed_kmh: "8.0"       # скорость GPS выше — возможна буксировка
+  theft_min_sats: "6"          # меньше спутников — данным не доверяем
+  theft_max_hdop: "2.5"        # хуже HDOP — данным не доверяем
+  theft_min_shift_m: "100"     # смещение от точки парковки
+
+  # =========================================================================
+  #  ЗАВОДСКИЕ DID (Mode 22) — ВСЕ СО СТАТУСОМ ❌ НЕ ВЕРИФИЦИРОВАНО
+  # =========================================================================
+  #  Эти адреса НЕ подтверждены на конкретном ЭБУ. Значения ниже — заглушки,
+  #  подобранные так, чтобы конфигурация компилировалась и опрашивалась.
+  #  ЭБУ на неизвестный DID ответит 7F 22 31, PID автоматически будет помечен
+  #  как неподдерживаемый и исключён из опроса — вреда не будет.
+  #
+  #  КАК ПОЛУЧИТЬ НАСТОЯЩИЕ ЗНАЧЕНИЯ:
+  #   1. Кнопка "Scan DID" в HA — перебор диапазона 0x1000..0x2FFF,
+  #      положительные ответы пишутся в лог в готовом для вставки виде.
+  #   2. Launch X431 V+ -> VW -> Crafter -> Engine -> Measuring Blocks:
+  #      снять эталонные значения на прогретом двигателе и сопоставить
+  #      с сырыми байтами из лога сканера.
+  #   3. Обновить пары *_h / *_l и коэффициенты *_scale / *_offset ниже,
+  #      затем перевести строку в docs/PID_MAP.md в статус ✅.
+  # =========================================================================
+
+  # --- Наддув и воздушный тракт ---
+  did_boost_target_h: "0x14"
+  did_boost_target_l: "0x35"
+  did_boost_target_scale: "0.001"
+  did_boost_target_offset: "0"
+  did_vnt_pos_h: "0x14"
+  did_vnt_pos_l: "0x36"
+  did_vnt_pos_scale: "0.01"
+  did_vnt_pos_offset: "0"
+  did_maf_target_h: "0x14"
+  did_maf_target_l: "0x37"
+  did_maf_target_scale: "0.1"
+  did_maf_target_offset: "0"
+  did_egr_pos_h: "0x14"
+  did_egr_pos_l: "0x38"
+  did_egr_pos_scale: "0.01"
+  did_egr_pos_offset: "0"
+
+  # --- Топливная аппаратура ---
+  did_rail_actual_h: "0x14"
+  did_rail_actual_l: "0x40"
+  did_rail_actual_scale: "0.1"
+  did_rail_actual_offset: "0"
+  did_rail_target_h: "0x14"
+  did_rail_target_l: "0x41"
+  did_rail_target_scale: "0.1"
+  did_rail_target_offset: "0"
+  did_iq_cyl1_h: "0x14"
+  did_iq_cyl1_l: "0x50"
+  did_iq_scale: "0.01"
+  did_iq_offset: "-327.68"
+
+  # --- DPF ---
+  did_soot_calc_h: "0x18"
+  did_soot_calc_l: "0x61"
+  did_soot_calc_scale: "0.01"
+  did_soot_calc_offset: "0"
+  did_soot_meas_h: "0x18"
+  did_soot_meas_l: "0x62"
+  did_soot_meas_scale: "0.01"
+  did_soot_meas_offset: "0"
+  did_dpf_dp_h: "0x18"
+  did_dpf_dp_l: "0x63"
+  did_dpf_dp_scale: "1.0"
+  did_dpf_dp_offset: "0"
+  did_dpf_ash_h: "0x18"
+  did_dpf_ash_l: "0x64"
+  did_dpf_ash_scale: "0.01"
+  did_dpf_ash_offset: "0"
+  did_regen_dist_h: "0x18"
+  did_regen_dist_l: "0x66"
+  did_regen_dist_scale: "1.0"
+  did_regen_dist_offset: "0"
+  did_regen_status_h: "0x18"
+  did_regen_status_l: "0x67"
+  did_regen_count_h: "0x18"
+  did_regen_count_l: "0x68"
+  did_oil_dilution_h: "0x18"
+  did_oil_dilution_l: "0x69"
+  did_oil_dilution_scale: "0.01"
+  did_oil_dilution_offset: "0"
+
+  # --- Выхлоп ---
+  did_egt3_h: "0x14"
+  did_egt3_l: "0x70"
+  did_egt_scale: "0.1"
+  did_egt_offset: "-273.0"
+
+  # --- Сервис и масло ---
+  did_service_km_h: "0x22"
+  did_service_km_l: "0x01"
+  did_service_km_scale: "1.0"
+  did_service_km_offset: "0"
+  did_service_days_h: "0x22"
+  did_service_days_l: "0x02"
+  did_oil_level_h: "0x22"
+  did_oil_level_l: "0x03"
+  did_oil_level_scale: "0.01"
+  did_oil_level_offset: "0"
+  did_fuel_temp_h: "0x14"
+  did_fuel_temp_l: "0x80"
+  did_fuel_temp_scale: "0.1"
+  did_fuel_temp_offset: "-273.0"
+
+  # --- Пуск и электрика ---
+  did_engine_starts_h: "0x22"
+  did_engine_starts_l: "0x10"
+  did_glow_time_h: "0x22"
+  did_glow_time_l: "0x11"
+  did_glow_scale: "0.1"
+  did_glow_offset: "0"
+  did_alt_load_h: "0x22"
+  did_alt_load_l: "0x12"
+  did_alt_load_scale: "0.4"
+  did_alt_load_offset: "0"
+
+packages:
+  core:        !include packages/00_core.yaml
+  power:       !include packages/10_power_modes.yaml
+  canbus:      !include packages/20_canbus.yaml
+  obd:         !include packages/30_obd_mode01.yaml
+  uds:         !include packages/40_uds_mode22.yaml
+  dpf:         !include packages/50_dpf.yaml
+  gps:         !include packages/60_gps.yaml
+  ui:          !include packages/70_ui_status.yaml
+  diagnostics: !include packages/90_diagnostics.yaml

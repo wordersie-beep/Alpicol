@@ -1,0 +1,543 @@
+# =============================================================================
+#  automations.yaml — автоматизации Home Assistant для телеметрии VW Crafter
+# =============================================================================
+#  Синтаксис HA 2024.10+ (triggers / conditions / actions).
+#  Канал уведомлений — notify.mobile_app_home.
+#
+#  Идентификаторы сущностей соответствуют ESPHome-конфигурации с
+#  friendly_name: Crafter, то есть sensor.crafter_<имя_с_подчёркиваниями>.
+#  Если HA создал другие ID (например, при повторном добавлении устройства
+#  с суффиксом _2) — поправьте их здесь один раз.
+#
+#  Строки, помеченные TODO, требуют подстановки ваших реальных entity_id.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. Начало активной регенерации DPF
+# -----------------------------------------------------------------------------
+#  Прожиг нельзя прерывать: несгоревшее топливо уходит в масло.
+#  Уведомление приходит сразу, чтобы водитель не заглушил двигатель.
+- id: crafter_dpf_regen_started
+  alias: "Crafter: начался прожиг DPF"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.crafter_dpf_regen_active
+      from: "off"
+      to: "on"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "⚠️ Прожиг DPF"
+        message: >-
+          Начался активный прожиг сажевого фильтра. Не глушите двигатель,
+          держите обороты выше 2000. Температура выхлопа:
+          {{ states('sensor.crafter_egt_2_before_dpf') | round(0) }}°C
+        data:
+          channel: crafter_dpf
+          importance: high
+          ttl: 0
+          priority: high
+
+# -----------------------------------------------------------------------------
+# 2. Прожиг ПРЕРВАН — двигатель заглушен во время регенерации
+# -----------------------------------------------------------------------------
+#  Самое вредное событие для DPF и мотора. Считаем каждый случай.
+- id: crafter_dpf_regen_aborted
+  alias: "Crafter: прожиг DPF прерван"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: sensor.crafter_dpf_regen_aborted
+  conditions:
+    # Реагируем только на реальный рост счётчика, а не на его восстановление
+    # после перезагрузки устройства
+    - condition: template
+      value_template: >-
+        {{ trigger.from_state.state not in ['unknown','unavailable','']
+           and trigger.to_state.state | int(0) > trigger.from_state.state | int(0) }}
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🚫 Прожиг DPF прерван"
+        message: >-
+          Двигатель заглушен во время регенерации (всего прерываний:
+          {{ states('sensor.crafter_dpf_regen_aborted') }}).
+          Несгоревшее топливо попадает в масло — при повторении
+          проверьте разбавление масла и запланируйте поездку по трассе.
+        data:
+          channel: crafter_dpf
+          importance: high
+
+# -----------------------------------------------------------------------------
+# 3. Прожиг завершён штатно
+# -----------------------------------------------------------------------------
+- id: crafter_dpf_regen_finished
+  alias: "Crafter: прожиг DPF завершён"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.crafter_dpf_regen_active
+      from: "on"
+      to: "off"
+  conditions:
+    # Если двигатель уже заглушен, это прерывание — им занимается автоматизация 2
+    - condition: state
+      entity_id: binary_sensor.crafter_engine_running
+      state: "on"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "✅ Прожиг DPF завершён"
+        message: >-
+          Регенерация закончена за
+          {{ states('sensor.crafter_dpf_last_regen_duration') | round(0) }} мин.
+          Остаток сажи: {{ states('sensor.crafter_dpf_soot_calculated') }} г.
+        data:
+          channel: crafter_dpf
+
+# -----------------------------------------------------------------------------
+# 4. Прогноз прожига — заранее спланировать поездку по трассе
+# -----------------------------------------------------------------------------
+- id: crafter_dpf_forecast
+  alias: "Crafter: скоро прожиг DPF"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_dpf_soot_load_percent
+      above: 80
+      for: "00:05:00"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🔥 Скоро прожиг DPF"
+        message: >-
+          Сажевый фильтр загружен на
+          {{ states('sensor.crafter_dpf_soot_load_percent') | round(0) }}%.
+          Прожиг ожидается примерно через
+          {{ states('sensor.crafter_dpf_regen_forecast') | round(0) }} км.
+          Спланируйте поездку по трассе на 20-30 минут.
+        data:
+          channel: crafter_dpf
+
+# -----------------------------------------------------------------------------
+# 5. Тревога буксировки
+# -----------------------------------------------------------------------------
+#  Срабатывает только когда сигнализация в режиме охраны. Все проверки
+#  достоверности GPS уже сделаны на стороне ESPHome.
+- id: crafter_theft_alarm
+  alias: "Crafter: ТРЕВОГА буксировка"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.crafter_unauthorized_movement
+      from: "off"
+      to: "on"
+  conditions:
+    - condition: state
+      entity_id: alarm_control_panel.signalizatsiia_furgon
+      state: "armed_away"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🚨 ТРЕВОГА"
+        message: >-
+          VW Crafter перемещается с заглушенным двигателем!
+          Скорость {{ states('sensor.crafter_gps_speed') | round(0) }} км/ч,
+          удаление от места стоянки
+          {{ states('sensor.crafter_distance_from_park') | round(0) }} м.
+        data:
+          channel: crafter_alarm
+          importance: max
+          ttl: 0
+          priority: high
+          # Критическое уведомление проходит через беззвучный режим телефона
+          push:
+            sound:
+              name: default
+              critical: 1
+              volume: 1.0
+    - action: notify.mobile_app_home
+      data:
+        message: >-
+          Координаты: https://maps.google.com/?q={{ states('sensor.crafter_latitude') }},{{ states('sensor.crafter_longitude') }}
+
+# -----------------------------------------------------------------------------
+# 6. Просадка стартерного аккумулятора на стоянке
+# -----------------------------------------------------------------------------
+#  Напряжение берём с ADC — оно измеряется всегда и не зависит от CAN.
+- id: crafter_starter_low
+  alias: "Crafter: просел стартерный АКБ"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_starter_battery_voltage
+      below: 11.8
+      for: "00:02:00"
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.crafter_engine_running
+      state: "off"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🔋 Стартерный АКБ"
+        message: >-
+          Напряжение просело до
+          {{ states('sensor.crafter_starter_battery_voltage') }} В.
+          Скорость саморазряда:
+          {{ states('sensor.crafter_battery_drain_rate') }} В/сутки.
+        data:
+          channel: crafter_battery
+
+# -----------------------------------------------------------------------------
+# 7. Критический разряд стартерного АКБ
+# -----------------------------------------------------------------------------
+- id: crafter_starter_critical
+  alias: "Crafter: критический разряд стартерного АКБ"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_starter_battery_voltage
+      below: 11.2
+      for: "00:05:00"
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.crafter_engine_running
+      state: "off"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🔴 АКБ критически разряжен"
+        message: >-
+          {{ states('sensor.crafter_starter_battery_voltage') }} В.
+          Автомобиль может не завестись. Телеметрия перешла в аварийный
+          режим и больше не обращается к ЭБУ.
+        data:
+          channel: crafter_battery
+          importance: max
+          push:
+            sound:
+              name: default
+              critical: 1
+              volume: 1.0
+
+# -----------------------------------------------------------------------------
+# 8. Тяжёлый пуск — просадка при прокрутке стартера
+# -----------------------------------------------------------------------------
+#  Самый честный тест АКБ. Следите за трендом: рост просадки от месяца
+#  к месяцу означает, что батарея доживает.
+- id: crafter_hard_crank
+  alias: "Crafter: тяжёлый пуск"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_crank_voltage_drop
+      below: 9.6
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🔋 Тяжёлый пуск"
+        message: >-
+          При прокрутке напряжение падало до
+          {{ states('sensor.crafter_crank_voltage_drop') }} В
+          (прокрутка {{ states('sensor.crafter_crank_duration') }} с).
+          Стартерный аккумулятор на пределе.
+        data:
+          channel: crafter_battery
+
+# -----------------------------------------------------------------------------
+# 9. Перегрев двигателя
+# -----------------------------------------------------------------------------
+- id: crafter_overheat
+  alias: "Crafter: перегрев"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_coolant_temperature
+      above: 105
+      for: "00:00:30"
+      id: coolant
+    - trigger: numeric_state
+      entity_id: sensor.crafter_oil_temperature
+      above: 120
+      for: "00:00:30"
+      id: oil
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🌡️ ПЕРЕГРЕВ"
+        message: >-
+          {% if trigger.id == 'coolant' %}
+          Охлаждающая жидкость: {{ states('sensor.crafter_coolant_temperature') }}°C.
+          {% else %}
+          Моторное масло: {{ states('sensor.crafter_oil_temperature') }}°C.
+          {% endif %}
+          Остановитесь и дайте двигателю остыть.
+        data:
+          channel: crafter_engine
+          importance: max
+          push:
+            sound:
+              name: default
+              critical: 1
+              volume: 1.0
+
+# -----------------------------------------------------------------------------
+# 10. Охлаждение турбины перед глушением
+# -----------------------------------------------------------------------------
+- id: crafter_turbo_cooldown
+  alias: "Crafter: дай остыть турбине"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_egt_1_before_turbo
+      above: 600
+      for: "00:01:00"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🌀 Турбина горячая"
+        message: >-
+          Температура перед турбиной
+          {{ states('sensor.crafter_egt_1_before_turbo') | round(0) }}°C.
+          Перед глушением дайте поработать на холостых 2 минуты.
+        data:
+          channel: crafter_engine
+
+# -----------------------------------------------------------------------------
+# 11. Появилась новая ошибка в памяти ЭБУ
+# -----------------------------------------------------------------------------
+- id: crafter_new_dtc
+  alias: "Crafter: новая ошибка ЭБУ"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: sensor.crafter_dtc_codes
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ trigger.to_state.state not in ['Нет ошибок','Сброшено','unknown','unavailable','']
+           and trigger.to_state.state != trigger.from_state.state }}
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "⚙️ Ошибка ЭБУ"
+        message: "Коды неисправностей: {{ states('sensor.crafter_dtc_codes') }}"
+        data:
+          channel: crafter_engine
+
+# -----------------------------------------------------------------------------
+# 12. Мало топлива
+# -----------------------------------------------------------------------------
+- id: crafter_low_fuel
+  alias: "Crafter: мало топлива"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_fuel_level
+      below: 12
+      for: "00:02:00"
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.crafter_engine_running
+      state: "on"
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "⛽ Мало топлива"
+        message: >-
+          В баке {{ states('sensor.crafter_fuel_level') | round(0) }}%.
+          {% set avg = states('sensor.crafter_trip_average_consumption') | float(0) %}
+          {% if avg > 0 %}
+          При среднем расходе {{ avg | round(1) }} л/100км хватит примерно на
+          {{ ((states('sensor.crafter_fuel_level') | float(0) / 100 * 75) / avg * 100) | round(0) }} км.
+          {% endif %}
+        data:
+          channel: crafter_fuel
+
+# -----------------------------------------------------------------------------
+# 13. Обновление позиции на карте (device_tracker)
+# -----------------------------------------------------------------------------
+#  ESPHome не создаёт device_tracker самостоятельно — сущность рождается
+#  здесь, из вызова device_tracker.see.
+#  Ограничение по времени нужно, чтобы не раздувать базу recorder.
+- id: crafter_device_tracker
+  alias: "Crafter: обновление позиции на карте"
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: sensor.crafter_latitude
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ states('sensor.crafter_latitude') not in ['unknown','unavailable']
+           and states('sensor.crafter_longitude') not in ['unknown','unavailable'] }}
+    # В движении обновляем не чаще раза в 10 с, на стоянке — раз в 5 минут
+    - condition: template
+      value_template: >-
+        {% set last = state_attr('automation.crafter_obnovlenie_pozitsii_na_karte','last_triggered') %}
+        {% set gap = 10 if is_state('binary_sensor.crafter_engine_running','on') else 300 %}
+        {{ last is none or (now() - last).total_seconds() > gap }}
+  actions:
+    - action: device_tracker.see
+      data:
+        dev_id: crafter
+        host_name: "VW Crafter"
+        source_type: gps
+        gps:
+          - "{{ states('sensor.crafter_latitude') | float }}"
+          - "{{ states('sensor.crafter_longitude') | float }}"
+        gps_accuracy: >-
+          {{ (states('sensor.crafter_gps_hdop') | float(2.0) * 5) | round(0) }}
+
+# -----------------------------------------------------------------------------
+# 14. Напоминание о техобслуживании
+# -----------------------------------------------------------------------------
+- id: crafter_service_due
+  alias: "Crafter: приближается ТО"
+  mode: single
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.crafter_service_distance_remaining
+      below: 1000
+      id: km
+    - trigger: numeric_state
+      entity_id: sensor.crafter_service_days_remaining
+      below: 30
+      id: days
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🔧 Скоро ТО"
+        message: >-
+          До обслуживания осталось
+          {{ states('sensor.crafter_service_distance_remaining') | round(0) }} км
+          или {{ states('sensor.crafter_service_days_remaining') | round(0) }} дней.
+        data:
+          channel: crafter_service
+
+# -----------------------------------------------------------------------------
+# 15. Зафиксирована заправка
+# -----------------------------------------------------------------------------
+#  Скачок уровня топлива вверх при заглушенном двигателе. Даёт возможность
+#  считать реальный расход по бакам, а не по данным ЭБУ.
+- id: crafter_refuel_detected
+  alias: "Crafter: зафиксирована заправка"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: sensor.crafter_fuel_level
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ trigger.from_state.state | float(-1) >= 0
+           and trigger.to_state.state | float(-1) >= 0
+           and (trigger.to_state.state | float - trigger.from_state.state | float) > 15 }}
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "⛽ Заправка"
+        message: >-
+          Уровень топлива вырос с {{ trigger.from_state.state | round(0) }}%
+          до {{ trigger.to_state.state | round(0) }}%.
+          Одометр: {{ states('sensor.crafter_odometer') }} км.
+          Пройдено за поездку: {{ states('sensor.crafter_trip_distance') }} км,
+          израсходовано по ЭБУ: {{ states('sensor.crafter_trip_fuel_used') }} л.
+        data:
+          channel: crafter_fuel
+
+# -----------------------------------------------------------------------------
+# 16. Блокировка дизельного отопителя при разряженном стартерном АКБ
+# -----------------------------------------------------------------------------
+#  TODO: подставьте реальный entity_id вашей автономки вместо switch.avtonomka
+- id: crafter_block_heater
+  alias: "Crafter: блокировка автономки по напряжению"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: switch.avtonomka          # TODO: заменить на ваш entity_id
+      to: "on"
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.crafter_starter_battery_voltage
+      below: 12.0
+    - condition: state
+      entity_id: binary_sensor.crafter_engine_running
+      state: "off"
+  actions:
+    - action: switch.turn_off
+      target:
+        entity_id: switch.avtonomka        # TODO: заменить на ваш entity_id
+    - action: notify.mobile_app_home
+      data:
+        title: "🚫 Автономка заблокирована"
+        message: >-
+          Стартерный АКБ {{ states('sensor.crafter_starter_battery_voltage') }} В —
+          запуск отопителя отменён, чтобы машина завелась.
+        data:
+          channel: crafter_battery
+
+# -----------------------------------------------------------------------------
+# 17. Начало и окончание поездки — переключение сцен фургона
+# -----------------------------------------------------------------------------
+#  TODO: подставьте свои сцены вместо scene.v_dvizhenii / scene.lager
+- id: crafter_trip_scenes
+  alias: "Crafter: сцены в движении и в лагере"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.crafter_engine_running
+      to: "on"
+      for: "00:00:30"
+      id: start
+    - trigger: state
+      entity_id: binary_sensor.crafter_engine_running
+      to: "off"
+      for: "00:10:00"
+      id: stop
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: start
+          sequence:
+            - action: scene.turn_on
+              target:
+                entity_id: scene.v_dvizhenii     # TODO
+        - conditions:
+            - condition: trigger
+              id: stop
+          sequence:
+            - action: scene.turn_on
+              target:
+                entity_id: scene.lager           # TODO
+
+# -----------------------------------------------------------------------------
+# 18. Итог поездки
+# -----------------------------------------------------------------------------
+- id: crafter_trip_summary
+  alias: "Crafter: итог поездки"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.crafter_engine_running
+      to: "off"
+      for: "00:05:00"
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.crafter_trip_distance
+      above: 5
+  actions:
+    - action: notify.mobile_app_home
+      data:
+        title: "🚐 Поездка завершена"
+        message: >-
+          Пройдено {{ states('sensor.crafter_trip_distance') }} км,
+          израсходовано {{ states('sensor.crafter_trip_fuel_used') }} л,
+          средний расход {{ states('sensor.crafter_trip_average_consumption') }} л/100км.
+          Моточасы всего: {{ states('sensor.crafter_engine_hours_total') }} ч
+          (из них на холостых {{ states('sensor.crafter_engine_hours_idle') }} ч).
+        data:
+          channel: crafter_trip

@@ -1,0 +1,205 @@
+# =============================================================================
+#  40_uds_mode22 — заводские параметры EDC17, читаемые сервисом 0x22
+# =============================================================================
+#  ВНИМАНИЕ. Адреса DID в vw_crafter_mega_telemetry.yaml НЕ ВЕРИФИЦИРОВАНЫ
+#  на конкретном ЭБУ (статус ❌ в docs/PID_MAP.md).
+#
+#  До верификации эти сущности штатно останутся пустыми (unavailable):
+#  на неизвестный DID ЭБУ отвечает 7F 22 31, диспетчер помечает его как
+#  неподдерживаемый и исключает из опроса. Вреда для машины нет,
+#  но и данных не будет, пока адреса не заменены на настоящие.
+#
+#  Порядок верификации — docs/PID_MAP.md, раздел «Как снять DID».
+# =============================================================================
+
+sensor:
+  # ---- Наддув и воздушный тракт -------------------------------------------
+  - platform: template
+    name: "Boost Target"                     # U-001
+    id: boost_target
+    unit_of_measurement: "bar"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.02
+
+  - platform: template
+    name: "VNT Position"                     # U-002
+    id: vnt_position
+    unit_of_measurement: "%"
+    icon: mdi:turbine
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "MAF Target"                       # U-003
+    id: maf_target
+    unit_of_measurement: "g/s"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "EGR Position"                     # U-004
+    id: egr_position
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 2
+
+  # ---- Топливная аппаратура ------------------------------------------------
+  - platform: template
+    name: "Rail Pressure Actual"             # U-005
+    id: rail_actual
+    unit_of_measurement: "bar"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 20
+
+  - platform: template
+    name: "Rail Pressure Target"             # U-006
+    id: rail_target
+    unit_of_measurement: "bar"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 20
+
+  # Коррекция подачи по цилиндрам — один из самых информативных параметров
+  # для Common Rail: устойчивый уход одного цилиндра указывает на форсунку.
+  - platform: template
+    name: "IQ Correction Cyl 1"              # U-007
+    id: iq_cyl1
+    unit_of_measurement: "mg/str"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.1
+
+  - platform: template
+    name: "IQ Correction Cyl 2"
+    id: iq_cyl2
+    unit_of_measurement: "mg/str"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.1
+
+  - platform: template
+    name: "IQ Correction Cyl 3"
+    id: iq_cyl3
+    unit_of_measurement: "mg/str"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.1
+
+  - platform: template
+    name: "IQ Correction Cyl 4"
+    id: iq_cyl4
+    unit_of_measurement: "mg/str"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.1
+
+  - platform: template
+    name: "Fuel Temperature"                 # U-018
+    id: fuel_temp
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 1
+
+  # ---- Выхлоп --------------------------------------------------------------
+  - platform: template
+    name: "EGT 3 After DPF"                  # U-013
+    id: egt3
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 5
+
+  # ---- Сервис и масло ------------------------------------------------------
+  - platform: template
+    name: "Service Distance Remaining"       # U-014
+    id: service_km
+    unit_of_measurement: "km"
+    device_class: distance
+    icon: mdi:wrench-clock
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+
+  - platform: template
+    name: "Service Days Remaining"           # U-015
+    id: service_days
+    unit_of_measurement: "d"
+    icon: mdi:calendar-clock
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+
+  - platform: template
+    name: "Oil Level"                        # U-016
+    id: oil_level
+    unit_of_measurement: "%"
+    icon: mdi:oil-level
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  # ---- Пуск и электрика ----------------------------------------------------
+  - platform: template
+    name: "Engine Starts"                    # U-019
+    id: engine_starts
+    icon: mdi:engine
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  - platform: template
+    name: "Glow Plug Time"                   # U-020
+    id: glow_time
+    unit_of_measurement: "s"
+    icon: mdi:heating-coil
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    entity_category: diagnostic
+
+  - platform: template
+    name: "Alternator Load"                  # U-021
+    id: alt_load
+    unit_of_measurement: "%"
+    icon: mdi:car-battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 3

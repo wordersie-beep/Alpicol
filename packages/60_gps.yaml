@@ -1,0 +1,174 @@
+# =============================================================================
+#  60_gps — GPS-приёмник, точка парковки, тревога буксировки
+# =============================================================================
+#  GPS питается от бытового банка и работает круглосуточно во всех режимах,
+#  включая стоянку и аварийный режим: это единственный источник данных
+#  о попытке угона.
+# =============================================================================
+
+globals:
+  - id: last_gps_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: park_point_set
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+
+uart:
+  - id: uart_gps
+    tx_pin: GPIO26
+    rx_pin: GPIO32
+    baud_rate: 9600
+    # Буфер по умолчанию мал для потока NMEA: предложения будут рваться,
+    # и парсер начнёт терять фиксы.
+    rx_buffer_size: 512
+
+gps:
+  id: gps_unit
+  uart_id: uart_gps
+
+sensor:
+  - platform: gps
+    latitude:
+      name: "Latitude"
+      id: gps_lat
+      accuracy_decimals: 6
+      filters:
+        # Экономим базу HA: в движении хватает шага 5 м по координате.
+        - delta: 0.00005
+      on_value:
+        then:
+          - lambda: 'id(last_gps_ms) = millis();'
+    longitude:
+      name: "Longitude"
+      id: gps_lon
+      accuracy_decimals: 6
+      filters:
+        - delta: 0.00005
+    speed:
+      name: "GPS Speed"
+      id: gps_speed
+      accuracy_decimals: 1
+      filters:
+        - delta: 0.5
+    course:
+      name: "GPS Course"
+      id: gps_course
+      accuracy_decimals: 0
+      entity_category: diagnostic
+      filters:
+        - delta: 3
+    altitude:
+      name: "Altitude"
+      id: gps_alt
+      accuracy_decimals: 0
+      filters:
+        - delta: 2
+    satellites:
+      name: "GPS Satellites"
+      id: gps_sats
+      entity_category: diagnostic
+
+  # HDOP берём напрямую из объекта TinyGPS++ — компонент gps его не публикует.
+  # Значение нужно, чтобы не поднимать тревогу по недостоверным координатам.
+  - platform: template
+    name: "GPS HDOP"
+    id: gps_hdop
+    icon: mdi:crosshairs-gps
+    state_class: measurement
+    accuracy_decimals: 2
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: |-
+      uint32_t v = id(gps_unit).get_tiny_gps().hdop.value();
+      if (v == 0) return NAN;
+      return v / 100.0f;
+
+  # Удаление от зафиксированной точки парковки (формула гаверсинуса).
+  - platform: template
+    name: "Distance From Park"
+    id: dist_from_park
+    unit_of_measurement: "m"
+    device_class: distance
+    icon: mdi:map-marker-distance
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(park_point_set)) return NAN;
+      if (!id(gps_lat).has_state() || !id(gps_lon).has_state()) return NAN;
+      const float R = 6371000.0f;
+      float lat1 = id(park_lat) * M_PI / 180.0f;
+      float lat2 = id(gps_lat).state * M_PI / 180.0f;
+      float dlat = lat2 - lat1;
+      float dlon = (id(gps_lon).state - id(park_lon)) * M_PI / 180.0f;
+      float a = sinf(dlat / 2) * sinf(dlat / 2) +
+                cosf(lat1) * cosf(lat2) * sinf(dlon / 2) * sinf(dlon / 2);
+      return R * 2.0f * atan2f(sqrtf(a), sqrtf(1.0f - a));
+
+binary_sensor:
+  # Данным GPS можно доверять: свежий фикс, достаточно спутников, приличный HDOP.
+  - platform: template
+    name: "GPS Valid"
+    id: gps_valid
+    device_class: connectivity
+    entity_category: diagnostic
+    lambda: |-
+      if (id(last_gps_ms) == 0) return false;
+      if (millis() - id(last_gps_ms) > 30000UL) return false;     // нет свежих данных
+      if (!id(gps_sats).has_state() || id(gps_sats).state < ${theft_min_sats}) return false;
+      if (id(gps_hdop).has_state() && id(gps_hdop).state > ${theft_max_hdop}) return false;
+      return true;
+
+  # ===========================================================================
+  #  Тревога буксировки
+  # ===========================================================================
+  #  Принцип: при недостоверных данных сигнализация МОЛЧИТ.
+  #  Ложная тревога ночью убивает доверие быстрее, чем пропущенное событие,
+  #  поэтому здесь намеренно много условий и задержка 15 секунд.
+  - platform: template
+    name: "Unauthorized Movement"
+    id: unauthorized_movement
+    device_class: problem
+    icon: mdi:tow-truck
+    lambda: |-
+      if (id(engine_running).state) return false;          // двигатель работает — норма
+      if (!id(gps_valid).state) return false;              // данным не доверяем
+      if (!id(gps_speed).has_state()) return false;
+      if (id(gps_speed).state <= ${theft_speed_kmh}) return false;
+      // Смещение от точки парковки: отсекает дрейф на месте
+      if (id(dist_from_park).has_state() &&
+          id(dist_from_park).state < ${theft_min_shift_m}) return false;
+      return true;
+    filters:
+      - delayed_on: 15s
+      - delayed_off: 60s
+
+interval:
+  # ===========================================================================
+  #  Фиксация точки парковки при остановке двигателя
+  # ===========================================================================
+  - interval: 30s
+    then:
+      - lambda: |-
+          static bool prev_running = false;
+          bool running = id(engine_running).state;
+
+          // Переход «работал -> заглушен»: запоминаем, где встали
+          if (prev_running && !running && id(gps_valid).state) {
+            id(park_lat) = id(gps_lat).state;
+            id(park_lon) = id(gps_lon).state;
+            id(park_point_set) = true;
+            ESP_LOGI("gps", "Точка парковки: %.6f, %.6f", id(park_lat), id(park_lon));
+          }
+
+          // Начало новой поездки: обнуляем счётчики поездки
+          if (!prev_running && running) {
+            id(trip_km) = 0.0f;
+            id(trip_fuel_l) = 0.0f;
+            id(park_point_set) = false;
+            ESP_LOGI("trip", "Начата новая поездка, счётчики обнулены");
+          }
+          prev_running = running;

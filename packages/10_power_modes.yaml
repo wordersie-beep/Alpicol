@@ -1,0 +1,310 @@
+# =============================================================================
+#  10_power_modes — измерение KL30, конечный автомат режимов, диагностика пуска
+# =============================================================================
+#  Напряжение стартерного АКБ снимается с OBD pin 16 через делитель 100к/22к
+#  на GPIO33. Это единственный источник данных, работающий ВСЕГДА:
+#  он не зависит от CAN и не будит шину.
+# =============================================================================
+
+number:
+  # Подстройка под реальный номинал резисторов делителя. Порядок калибровки:
+  # измерить напряжение на аккумуляторе мультиметром, сравнить с показанием
+  # сенсора, разницу вписать сюда. Перепрошивка не требуется.
+  - platform: template
+    name: "ADC Offset"
+    id: adc_offset
+    entity_category: config
+    unit_of_measurement: "V"
+    min_value: -1.0
+    max_value: 1.0
+    step: 0.01
+    initial_value: 0.0
+    optimistic: true
+    restore_value: true
+    mode: box
+
+  # Как часто на стоянке будить шину для чтения энергонезависимых данных.
+  # Минимум 5 минут: каждый опрос поднимает шлюз и часть модулей на
+  # несколько секунд, чаще делать вредно (см. README).
+  - platform: template
+    name: "Parked Poll Interval"
+    id: parked_poll_interval
+    entity_category: config
+    unit_of_measurement: "min"
+    min_value: 5
+    max_value: 120
+    step: 5
+    initial_value: 15
+    optimistic: true
+    restore_value: true
+    mode: box
+
+  # Порог перехода в аварийный режим (полный запрет запросов в шину).
+  - platform: template
+    name: "Emergency Voltage"
+    id: emergency_voltage
+    entity_category: config
+    unit_of_measurement: "V"
+    min_value: 11.0
+    max_value: 12.5
+    step: 0.1
+    initial_value: ${volt_emergency}
+    optimistic: true
+    restore_value: true
+    mode: box
+
+sensor:
+  # ---- Сырой АЦП ----------------------------------------------------------
+  # 100 мс нужны не для точности, а чтобы поймать просадку при прокрутке
+  # стартера — она длится доли секунды.
+  - platform: adc
+    pin: GPIO33
+    id: adc_kl30
+    internal: true
+    update_interval: 100ms
+    attenuation: 12db
+    filters:
+      - multiply: ${adc_divider}
+      - lambda: |-
+          // Поправка калибровки; до восстановления значения из flash — 0
+          float off = id(adc_offset).state;
+          if (std::isnan(off)) off = 0.0f;
+          return x + off;
+    on_value:
+      then:
+        - lambda: |-
+            // --- Детект прокрутки стартера ---
+            // Просадка ниже 12.0 В при незаведённом двигателе = крутит стартер.
+            // Запоминаем минимум; он публикуется в момент успешного пуска.
+            float v = x;
+            if (std::isnan(v)) return;
+            bool running = id(engine_running).state;
+            if (!running && v < 12.0f) {
+              if (!id(crank_active)) {
+                id(crank_active) = true;
+                id(crank_start_ms) = millis();
+                id(crank_min_v) = 99.0f;
+              }
+              if (v < id(crank_min_v)) id(crank_min_v) = v;
+            }
+
+  # ---- Публичное напряжение стартерного АКБ -------------------------------
+  # Медиана по 5 отсчётам гасит выбросы от помех бортсети.
+  - platform: template
+    name: "Starter Battery Voltage"
+    id: starter_voltage
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 5s
+    lambda: |-
+      float v = id(adc_kl30).state;
+      if (std::isnan(v)) return NAN;
+      return v;
+    filters:
+      - median:
+          window_size: 5
+          send_every: 1
+      - delta: 0.02
+
+  # ---- Оценка заряда стартерного АКБ --------------------------------------
+  # Кусочная кривая напряжения покоя для свинцово-кислотного АКБ.
+  # ВАЖНО: корректна только в покое. Пока двигатель работал менее 4 часов
+  # назад, публикуем unknown вместо заведомо неверного числа.
+  - platform: template
+    name: "Starter Battery SOC"
+    id: starter_soc
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (id(op_mode) != 0) return NAN;                 // не на стоянке
+      if (millis() - id(mode_since) < 4UL * 3600UL * 1000UL) return NAN;  // мало покоя
+      float v = id(starter_voltage).state;
+      if (std::isnan(v)) return NAN;
+      // Опорные точки кривой покоя (12 В свинец)
+      const float vt[] = {11.80f, 12.00f, 12.20f, 12.40f, 12.55f, 12.70f};
+      const float st[] = {  0.0f,  20.0f,  40.0f,  60.0f,  80.0f, 100.0f};
+      if (v <= vt[0]) return 0.0f;
+      if (v >= vt[5]) return 100.0f;
+      for (int i = 0; i < 5; i++) {
+        if (v < vt[i + 1]) {
+          float k = (v - vt[i]) / (vt[i + 1] - vt[i]);
+          return st[i] + k * (st[i + 1] - st[i]);
+        }
+      }
+      return NAN;
+
+  # ---- Просадка при последнем пуске ---------------------------------------
+  # Самый честный тест стартерного АКБ. Тренд по месяцам показывает
+  # умирающую батарею задолго до отказа.
+  - platform: template
+    name: "Crank Voltage Drop"
+    id: crank_drop_v
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+
+  - platform: template
+    name: "Crank Duration"
+    id: crank_duration
+    unit_of_measurement: "s"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  # ---- Скорость саморазряда ------------------------------------------------
+  # Ранний детект паразитного потребителя: считаем падение напряжения
+  # за скользящие сутки. Работает только на длительной стоянке.
+  - platform: template
+    name: "Battery Drain Rate"
+    id: drain_rate
+    unit_of_measurement: "V/24h"
+    state_class: measurement
+    accuracy_decimals: 3
+    update_interval: 30min
+    lambda: |-
+      static float v_ref = NAN;
+      static uint32_t t_ref = 0;
+      if (id(op_mode) != 0) { v_ref = NAN; return NAN; }   // сброс при поездке
+      float v = id(starter_voltage).state;
+      if (std::isnan(v)) return NAN;
+      uint32_t now = millis();
+      if (std::isnan(v_ref)) { v_ref = v; t_ref = now; return NAN; }
+      float hours = (now - t_ref) / 3600000.0f;
+      if (hours < 2.0f) return NAN;                        // мало данных
+      float rate = (v_ref - v) / hours * 24.0f;
+      if (hours > 24.0f) { v_ref = v; t_ref = now; }        // скользящее окно
+      return rate;
+
+binary_sensor:
+  # ---- Двигатель работает --------------------------------------------------
+  # Основной признак — напряжение генератора. Резервный — обороты с CAN.
+  # Гистерезис 13.2 / 12.9 В обязателен, иначе состояние дребезжит.
+  - platform: template
+    name: "Engine Running"
+    id: engine_running
+    device_class: running
+    lambda: |-
+      float v = id(starter_voltage).state;
+      bool prev = id(engine_running).state;
+      // Обороты, если шина отвечает, — более надёжный признак
+      if (id(engine_rpm).has_state() && millis() - id(last_can_rx) < 3000) {
+        float r = id(engine_rpm).state;
+        if (!std::isnan(r)) return r > 400.0f;
+      }
+      if (std::isnan(v)) return prev;
+      if (v >= ${volt_engine_on}) return true;
+      if (v <= ${volt_engine_off}) return false;
+      return prev;   // зона гистерезиса — состояние не меняем
+
+  # ---- Шина отвечает -------------------------------------------------------
+  - platform: template
+    name: "CAN Bus Online"
+    id: can_online
+    device_class: connectivity
+    entity_category: diagnostic
+    lambda: |-
+      if (id(last_can_rx) == 0) return false;
+      return (millis() - id(last_can_rx)) < ${can_offline_after_s} * 1000UL;
+
+  # ---- Зажигание включено --------------------------------------------------
+  # Шина проснулась, но генератор ещё не даёт зарядного напряжения.
+  - platform: template
+    name: "Ignition On"
+    id: ignition_on
+    lambda: |-
+      return id(can_online).state && !id(engine_running).state;
+
+text_sensor:
+  # Текущий режим конечного автомата — полезно и для отладки, и для автоматизаций
+  - platform: template
+    name: "Operating Mode"
+    id: op_mode_text
+    icon: mdi:state-machine
+    update_interval: 5s
+    lambda: |-
+      switch (id(op_mode)) {
+        case 0: return {"parked"};
+        case 1: return {"ignition"};
+        case 2: return {"driving"};
+        case 3: return {"emergency"};
+        case 4: return {"sniffer"};
+      }
+      return {"unknown"};
+
+interval:
+  # ===========================================================================
+  #  Конечный автомат режимов
+  # ===========================================================================
+  - interval: 5s
+    id: mode_machine
+    then:
+      - lambda: |-
+          int prev = id(op_mode);
+          int next = prev;
+          uint32_t now = millis();
+          float v = id(starter_voltage).state;
+
+          // Режим сниффера включается только вручную и имеет высший приоритет
+          if (id(sniffer_on)) {
+            next = 4;
+          } else {
+            // Аварийный режим: напряжение ниже порога дольше 5 минут на стоянке.
+            float thr = id(emergency_voltage).state;
+            if (std::isnan(thr)) thr = ${volt_emergency};
+            bool low = !std::isnan(v) && v < thr && !id(engine_running).state;
+            if (low) {
+              if (id(low_volt_since) == 0) id(low_volt_since) = now;
+            } else {
+              id(low_volt_since) = 0;
+            }
+            bool emergency = id(low_volt_since) != 0 &&
+                             (now - id(low_volt_since)) > 300000UL;
+
+            if (emergency) {
+              next = 3;
+            } else if (id(engine_running).state) {
+              next = 2;                                  // driving
+            } else if (id(can_online).state) {
+              next = 1;                                  // ignition
+            } else {
+              next = 0;                                  // parked
+            }
+          }
+
+          if (next != prev) {
+            id(op_mode) = next;
+            id(mode_since) = now;
+            ESP_LOGI("mode", "Смена режима: %d -> %d (U=%.2f В)", prev, next, v);
+          }
+
+  # ===========================================================================
+  #  Публикация результатов диагностики пуска
+  # ===========================================================================
+  - interval: 1s
+    then:
+      - lambda: |-
+          // Прокрутка завершилась успехом: двигатель запустился.
+          if (id(crank_active) && id(engine_running).state) {
+            uint32_t dur = millis() - id(crank_start_ms);
+            id(crank_active) = false;
+            // Отсекаем мусор: разумная прокрутка — от 0.2 до 15 секунд
+            if (dur >= 200 && dur <= 15000 && id(crank_min_v) < 90.0f) {
+              id(crank_drop_v).publish_state(id(crank_min_v));
+              id(crank_duration).publish_state(dur / 1000.0f);
+              ESP_LOGI("crank", "Пуск: просадка %.2f В, прокрутка %.1f с",
+                       id(crank_min_v), dur / 1000.0f);
+            }
+            id(crank_min_v) = 99.0f;
+          }
+          // Прокрутка затянулась и не привела к пуску — сбрасываем окно
+          if (id(crank_active) && (millis() - id(crank_start_ms)) > 20000UL) {
+            id(crank_active) = false;
+            id(crank_min_v) = 99.0f;
+          }

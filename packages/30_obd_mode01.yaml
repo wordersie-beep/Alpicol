@@ -1,0 +1,483 @@
+# =============================================================================
+#  30_obd_mode01 — стандартные параметры SAE J1979 и расчётные величины
+# =============================================================================
+#  Все сенсоры здесь публикуются из диспетчера в 20_canbus.yaml,
+#  поэтому у них update_interval: never — они не опрашивают ничего сами.
+#  Фильтры delta/throttle стоят не для красоты: без них 60 сущностей
+#  зальют базу recorder на HA Green сотнями тысяч записей в сутки.
+# =============================================================================
+
+sensor:
+  # ---- Двигатель -----------------------------------------------------------
+  - platform: template
+    name: "Engine RPM"                       # P-006
+    id: engine_rpm
+    unit_of_measurement: "rpm"
+    icon: mdi:engine
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 25                            # шум ±10 об/мин в базу не пишем
+
+  - platform: template
+    name: "Vehicle Speed"                    # P-007
+    id: vehicle_speed
+    unit_of_measurement: "km/h"
+    device_class: speed
+    icon: mdi:speedometer
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 1
+
+  - platform: template
+    name: "Coolant Temperature"              # P-003
+    id: coolant_temp
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 1
+
+  - platform: template
+    name: "Oil Temperature"                  # P-022
+    id: oil_temp
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 1
+
+  - platform: template
+    name: "Calculated Load"
+    id: calc_load
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "Absolute Load"
+    id: abs_load
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "Engine Run Time"
+    id: run_time
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  # ---- Воздушный тракт -----------------------------------------------------
+  - platform: template
+    name: "MAP Pressure"
+    id: map_kpa
+    unit_of_measurement: "kPa"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "Barometric Pressure"
+    id: baro_kpa
+    unit_of_measurement: "kPa"
+    device_class: atmospheric_pressure
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+    filters:
+      - delta: 1
+
+  - platform: template
+    name: "MAF Rate"
+    id: maf_rate
+    unit_of_measurement: "g/s"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "Intake Air Temperature"
+    id: intake_temp
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 1
+
+  - platform: template
+    name: "Ambient Air Temperature"
+    id: ambient_temp
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 0.5
+
+  # ---- Педаль и дроссель ---------------------------------------------------
+  - platform: template
+    name: "Pedal Position"
+    id: pedal_pos
+    unit_of_measurement: "%"
+    icon: mdi:car-cruise-control
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 3
+
+  - platform: template
+    name: "Pedal Position E"
+    id: pedal_pos_e
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    entity_category: diagnostic
+    filters:
+      - delta: 3
+
+  - platform: template
+    name: "Relative Pedal Position"
+    id: rel_pedal
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    entity_category: diagnostic
+    filters:
+      - delta: 3
+
+  - platform: template
+    name: "Throttle Position"
+    id: throttle_pos
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    entity_category: diagnostic
+    filters:
+      - delta: 3
+
+  - platform: template
+    name: "Relative Throttle Position"
+    id: rel_throttle
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    entity_category: diagnostic
+    filters:
+      - delta: 3
+
+  # ---- Топливо -------------------------------------------------------------
+  - platform: template
+    name: "Fuel Level"
+    id: fuel_level
+    unit_of_measurement: "%"
+    icon: mdi:fuel
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    filters:
+      - delta: 0.5
+
+  - platform: template
+    name: "Fuel Rate"                        # P-014, PID 0x5E
+    id: fuel_rate
+    unit_of_measurement: "L/h"
+    icon: mdi:fuel
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.1
+
+  # ---- Электрика -----------------------------------------------------------
+  - platform: template
+    name: "Control Module Voltage"           # P-016
+    id: module_voltage
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.05
+
+  # ---- Момент --------------------------------------------------------------
+  - platform: template
+    name: "Torque Actual"
+    id: torque_actual
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "Torque Reference"
+    id: torque_ref
+    unit_of_measurement: "N·m"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  # ---- Выхлоп (стандартный PID 0x78) ---------------------------------------
+  - platform: template
+    name: "EGT 1 Before Turbo"
+    id: egt1
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 5
+
+  - platform: template
+    name: "EGT 2 Before DPF"
+    id: egt2
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 5
+
+  # ---- Пробеги -------------------------------------------------------------
+  - platform: template
+    name: "Odometer"
+    id: odometer
+    unit_of_measurement: "km"
+    device_class: distance
+    state_class: total_increasing
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    name: "Distance Since DTC Clear"
+    id: dist_since_clear
+    unit_of_measurement: "km"
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  - platform: template
+    name: "Distance With MIL On"
+    id: mil_distance
+    unit_of_measurement: "km"
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  - platform: template
+    name: "DTC Count"
+    id: dtc_count
+    icon: mdi:alert-circle
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  # =========================================================================
+  #  Расчётные величины
+  # =========================================================================
+
+  # Фактический наддув = абсолютное давление во впуске минус атмосферное.
+  # Если ЭБУ не отдаёт PID 0x33, подставляем 100 кПа — значение становится
+  # приблизительным, о чём честно сказано в описании сущности.
+  - platform: template
+    name: "Boost Actual"
+    id: boost_actual
+    unit_of_measurement: "bar"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      if (!id(map_kpa).has_state()) return NAN;
+      float baro = id(baro_kpa).has_state() ? id(baro_kpa).state : 100.0f;
+      float b = (id(map_kpa).state - baro) / 100.0f;
+      return b < 0 ? 0.0f : b;
+    filters:
+      - delta: 0.02
+
+  # Отклонение наддува от заданного. Устойчивый уход в минус под нагрузкой —
+  # ранний признак закоксовки геометрии турбины или подсоса.
+  - platform: template
+    name: "Boost Deviation"
+    id: boost_deviation
+    unit_of_measurement: "bar"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: |-
+      if (!id(boost_actual).has_state() || !id(boost_target).has_state()) return NAN;
+      return id(boost_actual).state - id(boost_target).state;
+    filters:
+      - delta: 0.02
+
+  # Мгновенный расход на 100 км. На стоянке и на малой скорости величина
+  # не имеет смысла — публикуем unknown, а не бесконечность.
+  - platform: template
+    name: "Fuel Consumption L100"
+    id: fuel_l100
+    unit_of_measurement: "L/100km"
+    icon: mdi:fuel
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      if (!id(fuel_rate).has_state() || !id(vehicle_speed).has_state()) return NAN;
+      float v = id(vehicle_speed).state;
+      if (v < 5.0f) return NAN;
+      return id(fuel_rate).state * 100.0f / v;
+    filters:
+      - delta: 0.2
+
+  # Оценка мощности из фактического момента, опорного момента и оборотов.
+  # Именно оценка: ЭБУ отдаёт момент в процентах от опорного.
+  - platform: template
+    name: "Power Estimate"
+    id: power_estimate
+    unit_of_measurement: "kW"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 2s
+    lambda: |-
+      if (!id(torque_actual).has_state() || !id(torque_ref).has_state() ||
+          !id(engine_rpm).has_state()) return NAN;
+      float nm = id(torque_ref).state * id(torque_actual).state / 100.0f;
+      return nm * id(engine_rpm).state / 9549.0f;
+    filters:
+      - delta: 1
+
+  # ---- Моточасы ------------------------------------------------------------
+  - platform: template
+    name: "Engine Hours Total"
+    id: eng_hours_sensor
+    unit_of_measurement: "h"
+    icon: mdi:timer-cog
+    device_class: duration
+    state_class: total_increasing
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: 'return id(eng_hours_total);'
+
+  - platform: template
+    name: "Engine Hours Idle"
+    id: eng_hours_idle_sensor
+    unit_of_measurement: "h"
+    icon: mdi:timer-sand
+    device_class: duration
+    state_class: total_increasing
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: 'return id(eng_hours_idle);'
+
+  # ---- Поездка -------------------------------------------------------------
+  - platform: template
+    name: "Trip Distance"
+    id: trip_distance
+    unit_of_measurement: "km"
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 30s
+    lambda: 'return id(trip_km);'
+
+  - platform: template
+    name: "Trip Fuel Used"
+    id: trip_fuel
+    unit_of_measurement: "L"
+    icon: mdi:fuel
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 30s
+    lambda: 'return id(trip_fuel_l);'
+
+  - platform: template
+    name: "Trip Average Consumption"
+    id: trip_avg
+    unit_of_measurement: "L/100km"
+    icon: mdi:fuel
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 30s
+    lambda: |-
+      if (id(trip_km) < 0.5f) return NAN;
+      return id(trip_fuel_l) * 100.0f / id(trip_km);
+
+binary_sensor:
+  - platform: template
+    name: "MIL On"
+    id: mil_on
+    device_class: problem
+    icon: mdi:engine-outline
+
+text_sensor:
+  - platform: template
+    name: "DPF Raw Standard PIDs"
+    id: dpf_raw_std
+    icon: mdi:code-array
+    entity_category: diagnostic
+    update_interval: never
+
+interval:
+  # ===========================================================================
+  #  Накопление моточасов, пробега и расхода за поездку
+  # ===========================================================================
+  #  Шаг 30 секунд выбран как компромисс: точность порядка 0.5 % и щадящая
+  #  нагрузка на flash (реальная запись — раз в 15 минут, см. preferences).
+  - interval: 30s
+    then:
+      - lambda: |-
+          const float dt_h = 30.0f / 3600.0f;
+
+          if (id(engine_running).state) {
+            id(eng_hours_total) += dt_h;
+            // Холостой ход: низкие обороты при нулевой скорости
+            bool idling = id(engine_rpm).has_state() && id(engine_rpm).state < 900.0f &&
+                          (!id(vehicle_speed).has_state() || id(vehicle_speed).state < 1.0f);
+            if (idling) id(eng_hours_idle) += dt_h;
+
+            if (id(vehicle_speed).has_state())
+              id(trip_km) += id(vehicle_speed).state * dt_h;
+            if (id(fuel_rate).has_state())
+              id(trip_fuel_l) += id(fuel_rate).state * dt_h;
+          }

@@ -1,0 +1,107 @@
+# =============================================================================
+#  90_diagnostics — коды неисправностей, идентификация ЭБУ, состояние шины
+# =============================================================================
+
+text_sensor:
+  - platform: template
+    name: "DTC Codes"
+    id: dtc_text
+    icon: mdi:alert-circle-outline
+    update_interval: never
+
+  - platform: template
+    name: "VIN"
+    id: vin_text
+    icon: mdi:identifier
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    name: "Calibration ID"
+    id: calid_text
+    icon: mdi:chip
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    name: "Freeze Frame"
+    id: freeze_text
+    icon: mdi:camera-timer
+    entity_category: diagnostic
+    update_interval: never
+
+binary_sensor:
+  # Расхождение VIN означает, что заводские DID из substitutions относятся
+  # к другому автомобилю и применять их нельзя.
+  - platform: template
+    name: "VIN Mismatch"
+    id: vin_match
+    device_class: problem
+    entity_category: diagnostic
+    lambda: |-
+      if (id(vin_buf).empty()) return {};
+      return id(vin_buf) != "${expected_vin}";
+
+sensor:
+  # ---- Счётчики шины -------------------------------------------------------
+  - platform: template
+    name: "CAN Frames Sent"
+    id: can_tx_sensor
+    icon: mdi:upload-network
+    state_class: total_increasing
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return id(cnt_tx);'
+
+  - platform: template
+    name: "CAN Frames Received"
+    id: can_rx_sensor
+    icon: mdi:download-network
+    state_class: total_increasing
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return id(cnt_rx);'
+
+  - platform: template
+    name: "CAN Timeouts"
+    id: can_timeout_sensor
+    icon: mdi:timer-alert
+    state_class: total_increasing
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return id(cnt_timeout);'
+
+  - platform: template
+    name: "ISOTP Errors"
+    id: can_err_sensor
+    icon: mdi:alert-decagram
+    state_class: total_increasing
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return id(cnt_err);'
+
+  # Сколько PID/DID ЭБУ отверг. Быстрый ответ на вопрос
+  # «сколько адресов в PID_MAP.md ещё не верифицировано».
+  - platform: template
+    name: "Unsupported PIDs"
+    id: unsupported_sensor
+    icon: mdi:playlist-remove
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return id(unsupported).size();'
+
+  - platform: template
+    name: "CAN Unique IDs Seen"
+    id: unique_ids_sensor
+    icon: mdi:format-list-numbered
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return id(id_table).size();'

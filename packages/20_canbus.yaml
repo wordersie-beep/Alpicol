@@ -1,0 +1,634 @@
+# =============================================================================
+#  20_canbus — TWAI, ISO-TP (ISO 15765-2), планировщик опроса, сниффер
+# =============================================================================
+#  Адресация:
+#    Mode 01/03/04/09 -> функциональный 0x7DF
+#    Mode 22, Flow Control, сессия -> физический 0x7E0
+#    Ответы -> 0x7E8 (двигатель), дополнительно принимаем 0x7E9..0x7EF
+# =============================================================================
+
+globals:
+  # Полностью собранный payload ISO-TP, готовый к разбору
+  - id: rx_payload
+    type: std::vector<uint8_t>
+    restore_value: no
+  - id: rx_source_id       # от какого ЭБУ пришёл payload
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  # Подсчётчик чередования списков опроса
+  - id: sub_tick
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: last_slow_poll
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: session_opened
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+canbus:
+  - platform: esp32_can
+    id: pcan
+    tx_pin: GPIO19
+    rx_pin: GPIO22
+    can_id: 0x7E0          # адрес тестера по умолчанию для исходящих кадров
+    bit_rate: 500KBPS
+    on_frame:
+      # Маска 0x000 = принимать ВСЕ стандартные идентификаторы.
+      # Это нужно для пассивного прослушивания широковещательного трафика:
+      # часть параметров можно получить вообще без запросов и без
+      # пробуждения шлюза.
+      - can_id: 0x000
+        can_id_mask: 0x000
+        use_extended_id: false
+        then:
+          - lambda: |-
+              uint32_t cid = can_id;
+
+              // Сбрасываем буфер разбора В НАЧАЛЕ обработки каждого кадра.
+              // Это важно: выход по return завершает только эту лямбду,
+              // а следующее действие (script.execute) выполнится в любом
+              // случае. Пустой rx_payload — сигнал диспетчеру ничего не делать.
+              id(rx_payload).clear();
+
+              // ---------- Кадры не от ЭБУ: копим статистику ----------
+              if (cid < 0x7E8 || cid > 0x7EF) {
+                auto &tbl = id(id_table);
+                if (tbl.size() < 256 || tbl.count(cid)) tbl[cid]++;
+                return;
+              }
+
+              // ---------- Ответы диагностических ЭБУ ----------
+              id(cnt_rx)++;
+              id(last_can_rx) = millis();
+              if (x.size() < 2) return;
+
+              uint8_t pci = x[0] & 0xF0;
+
+              if (pci == 0x00) {
+                // --- Single Frame ---
+                uint8_t len = x[0] & 0x0F;
+                if (len == 0 || len > 7 || len > x.size() - 1) return;
+                id(rx_payload).assign(x.begin() + 1, x.begin() + 1 + len);
+                id(isotp_len) = 0;
+                id(isotp_buf).clear();
+
+              } else if (pci == 0x10) {
+                // --- First Frame: начинаем сборку и просим продолжение ---
+                int total = ((x[0] & 0x0F) << 8) | x[1];
+                if (total < 8 || total > 4095) return;      // защита от мусора
+                id(isotp_len) = total;
+                id(isotp_sn) = 1;
+                id(isotp_ts) = millis();
+                id(isotp_buf).assign(x.begin() + 2, x.end());
+                // Flow Control: продолжай, блок без ограничений, без задержки
+                std::vector<uint8_t> fc = {0x30, 0x00, 0x00,
+                                           0x55, 0x55, 0x55, 0x55, 0x55};
+                id(pcan).send_data(0x7E0, false, fc);
+                return;
+
+              } else if (pci == 0x20) {
+                // --- Consecutive Frame ---
+                if (id(isotp_len) == 0) return;             // сборка не начата
+                int sn = x[0] & 0x0F;
+                if (sn != id(isotp_sn)) {
+                  // Разрыв последовательности: данные повреждены, сброс
+                  ESP_LOGW("isotp", "Разрыв CF: ожидался %d, пришёл %d",
+                           id(isotp_sn), sn);
+                  id(isotp_len) = 0;
+                  id(isotp_buf).clear();
+                  id(cnt_err)++;
+                  return;
+                }
+                id(isotp_sn) = (sn + 1) & 0x0F;
+                id(isotp_ts) = millis();
+                id(isotp_buf).insert(id(isotp_buf).end(), x.begin() + 1, x.end());
+                if ((int) id(isotp_buf).size() < id(isotp_len)) return;
+                id(rx_payload).assign(id(isotp_buf).begin(),
+                                      id(isotp_buf).begin() + id(isotp_len));
+                id(isotp_len) = 0;
+                id(isotp_buf).clear();
+
+              } else {
+                return;   // Flow Control от ЭБУ нам не адресован
+              }
+
+              id(rx_source_id) = cid;
+          - script.execute: dispatch_payload
+
+script:
+  # ===========================================================================
+  #  Разбор собранного payload и публикация значений
+  # ===========================================================================
+  - id: dispatch_payload
+    mode: single
+    then:
+      - lambda: |-
+          auto &p = id(rx_payload);
+          if (p.empty()) return;
+          uint8_t svc = p[0];
+
+          // ---------- Отрицательный ответ ----------
+          if (svc == 0x7F && p.size() >= 3) {
+            uint8_t nrc = p[2];
+            if (nrc == 0x78) {
+              // responsePending: ЭБУ занят, продлеваем ожидание
+              id(req_ts) = millis();
+              return;
+            }
+            if (nrc == 0x31 || nrc == 0x11 || nrc == 0x12) {
+              // PID/сервис не поддерживается — исключаем навсегда до перезагрузки
+              bool known = false;
+              for (auto k : id(unsupported)) if (k == id(req_key)) known = true;
+              if (!known) {
+                id(unsupported).push_back(id(req_key));
+                ESP_LOGW("obd", "Не поддерживается: key=0x%06X (NRC 0x%02X)",
+                         (unsigned) id(req_key), nrc);
+              }
+            } else if (nrc == 0x22) {
+              // conditionsNotCorrect: повторим позже, но не бесконечно
+              id(retry_count)++;
+              if (id(retry_count) > 3) {
+                id(unsupported).push_back(id(req_key));
+                id(retry_count) = 0;
+              }
+            } else if (nrc == 0x33) {
+              // securityAccessDenied — обходить не пытаемся принципиально
+              id(unsupported).push_back(id(req_key));
+              ESP_LOGW("obd", "Доступ закрыт: key=0x%06X", (unsigned) id(req_key));
+            }
+            id(req_inflight) = false;
+            return;
+          }
+
+          id(req_inflight) = false;
+          id(retry_count) = 0;
+
+          // =====================================================
+          //  Mode 01 — стандартные текущие параметры (SAE J1979)
+          // =====================================================
+          if (svc == 0x41 && p.size() >= 3) {
+            uint8_t pid = p[1];
+            const uint8_t *d = p.data() + 2;
+            size_t n = p.size() - 2;
+
+            switch (pid) {
+              case 0x01:                                            // P-001
+                if (n >= 4) {
+                  id(mil_on).publish_state((d[0] & 0x80) != 0);
+                  id(dtc_count).publish_state(d[0] & 0x7F);
+                }
+                break;
+              case 0x04: if (n >= 1) id(calc_load).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x05: if (n >= 1) id(coolant_temp).publish_state(d[0] - 40.0f); break;
+              case 0x0B: if (n >= 1) id(map_kpa).publish_state(d[0]); break;
+              case 0x0C: if (n >= 2) id(engine_rpm).publish_state(((d[0] << 8) | d[1]) / 4.0f); break;
+              case 0x0D: if (n >= 1) id(vehicle_speed).publish_state(d[0]); break;
+              case 0x0F: if (n >= 1) id(intake_temp).publish_state(d[0] - 40.0f); break;
+              case 0x10: if (n >= 2) id(maf_rate).publish_state(((d[0] << 8) | d[1]) / 100.0f); break;
+              case 0x11: if (n >= 1) id(throttle_pos).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x1F: if (n >= 2) id(run_time).publish_state((d[0] << 8) | d[1]); break;
+              case 0x21: if (n >= 2) id(mil_distance).publish_state((d[0] << 8) | d[1]); break;
+              case 0x2F: if (n >= 1) id(fuel_level).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x31: if (n >= 2) id(dist_since_clear).publish_state((d[0] << 8) | d[1]); break;
+              case 0x33: if (n >= 1) id(baro_kpa).publish_state(d[0]); break;
+              case 0x42: if (n >= 2) id(module_voltage).publish_state(((d[0] << 8) | d[1]) / 1000.0f); break;
+              case 0x43: if (n >= 2) id(abs_load).publish_state(((d[0] << 8) | d[1]) * 100.0f / 255.0f); break;
+              case 0x45: if (n >= 1) id(rel_throttle).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x46: if (n >= 1) id(ambient_temp).publish_state(d[0] - 40.0f); break;
+              case 0x49: if (n >= 1) id(pedal_pos).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x4A: if (n >= 1) id(pedal_pos_e).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x5A: if (n >= 1) id(rel_pedal).publish_state(d[0] * 100.0f / 255.0f); break;
+              case 0x5C: if (n >= 1) id(oil_temp).publish_state(d[0] - 40.0f); break;
+              case 0x5E: if (n >= 2) id(fuel_rate).publish_state(((d[0] << 8) | d[1]) / 20.0f); break;
+              case 0x62: if (n >= 1) id(torque_actual).publish_state((int) d[0] - 125); break;
+              case 0x63: if (n >= 2) id(torque_ref).publish_state((d[0] << 8) | d[1]); break;
+
+              case 0x78:
+                // EGT банк 1: d[0] — маска поддерживаемых датчиков,
+                // далее по 2 байта на датчик: (A*256+B)/10 - 40
+                if (n >= 5) {
+                  if (d[0] & 0x01) id(egt1).publish_state(((d[1] << 8) | d[2]) / 10.0f - 40.0f);
+                  if ((d[0] & 0x02) && n >= 7)
+                    id(egt2).publish_state(((d[3] << 8) | d[4]) / 10.0f - 40.0f);
+                }
+                break;
+
+              case 0x7A:
+              case 0x7C: {
+                // Раскладка этих PID у конкретного ЭБУ не подтверждена.
+                // Складываем сырые байты в text_sensor для последующего
+                // декодирования, вместо того чтобы публиковать выдуманное число.
+                char buf[64];
+                size_t k = 0;
+                for (size_t i = 0; i < n && k < sizeof(buf) - 4; i++)
+                  k += snprintf(buf + k, sizeof(buf) - k, "%02X ", d[i]);
+                id(dpf_raw_std).publish_state(str_sprintf("PID %02X: %s", pid, buf));
+                break;
+              }
+
+              case 0xA6:
+                if (n >= 4)
+                  id(odometer).publish_state(
+                    (((uint32_t) d[0] << 24) | ((uint32_t) d[1] << 16) |
+                     ((uint32_t) d[2] << 8) | d[3]) / 10.0f);
+                break;
+            }
+            return;
+          }
+
+          // =====================================================
+          //  Mode 22 — заводские DID (масштабы из substitutions)
+          // =====================================================
+          if (svc == 0x62 && p.size() >= 4) {
+            uint16_t did = ((uint16_t) p[1] << 8) | p[2];
+            const uint8_t *d = p.data() + 3;
+            size_t n = p.size() - 3;
+            if (n == 0) return;
+            // Универсальное сырое значение: 1 или 2 байта
+            float raw = (n >= 2) ? (float) (((uint16_t) d[0] << 8) | d[1]) : (float) d[0];
+
+            if (did == ((${did_boost_target_h} << 8) | ${did_boost_target_l}))
+              id(boost_target).publish_state(raw * ${did_boost_target_scale} + ${did_boost_target_offset});
+            else if (did == ((${did_vnt_pos_h} << 8) | ${did_vnt_pos_l}))
+              id(vnt_position).publish_state(raw * ${did_vnt_pos_scale} + ${did_vnt_pos_offset});
+            else if (did == ((${did_maf_target_h} << 8) | ${did_maf_target_l}))
+              id(maf_target).publish_state(raw * ${did_maf_target_scale} + ${did_maf_target_offset});
+            else if (did == ((${did_egr_pos_h} << 8) | ${did_egr_pos_l}))
+              id(egr_position).publish_state(raw * ${did_egr_pos_scale} + ${did_egr_pos_offset});
+            else if (did == ((${did_rail_actual_h} << 8) | ${did_rail_actual_l}))
+              id(rail_actual).publish_state(raw * ${did_rail_actual_scale} + ${did_rail_actual_offset});
+            else if (did == ((${did_rail_target_h} << 8) | ${did_rail_target_l}))
+              id(rail_target).publish_state(raw * ${did_rail_target_scale} + ${did_rail_target_offset});
+            else if (did == ((${did_iq_cyl1_h} << 8) | ${did_iq_cyl1_l})) {
+              // Коррекция подачи по цилиндрам: 4 значения по 2 байта подряд
+              if (n >= 8) {
+                id(iq_cyl1).publish_state((float)((d[0] << 8) | d[1]) * ${did_iq_scale} + ${did_iq_offset});
+                id(iq_cyl2).publish_state((float)((d[2] << 8) | d[3]) * ${did_iq_scale} + ${did_iq_offset});
+                id(iq_cyl3).publish_state((float)((d[4] << 8) | d[5]) * ${did_iq_scale} + ${did_iq_offset});
+                id(iq_cyl4).publish_state((float)((d[6] << 8) | d[7]) * ${did_iq_scale} + ${did_iq_offset});
+              }
+            }
+            else if (did == ((${did_soot_calc_h} << 8) | ${did_soot_calc_l}))
+              id(soot_calc).publish_state(raw * ${did_soot_calc_scale} + ${did_soot_calc_offset});
+            else if (did == ((${did_soot_meas_h} << 8) | ${did_soot_meas_l}))
+              id(soot_meas).publish_state(raw * ${did_soot_meas_scale} + ${did_soot_meas_offset});
+            else if (did == ((${did_dpf_dp_h} << 8) | ${did_dpf_dp_l}))
+              id(dpf_dp).publish_state(raw * ${did_dpf_dp_scale} + ${did_dpf_dp_offset});
+            else if (did == ((${did_dpf_ash_h} << 8) | ${did_dpf_ash_l}))
+              id(dpf_ash).publish_state(raw * ${did_dpf_ash_scale} + ${did_dpf_ash_offset});
+            else if (did == ((${did_regen_dist_h} << 8) | ${did_regen_dist_l}))
+              id(regen_distance).publish_state(raw * ${did_regen_dist_scale} + ${did_regen_dist_offset});
+            else if (did == ((${did_regen_status_h} << 8) | ${did_regen_status_l}))
+              id(dpf_regen_active).publish_state(d[0] != 0);
+            else if (did == ((${did_regen_count_h} << 8) | ${did_regen_count_l}))
+              id(regen_total).publish_state(raw);
+            else if (did == ((${did_oil_dilution_h} << 8) | ${did_oil_dilution_l}))
+              id(oil_dilution).publish_state(raw * ${did_oil_dilution_scale} + ${did_oil_dilution_offset});
+            else if (did == ((${did_egt3_h} << 8) | ${did_egt3_l}))
+              id(egt3).publish_state(raw * ${did_egt_scale} + ${did_egt_offset});
+            else if (did == ((${did_service_km_h} << 8) | ${did_service_km_l}))
+              id(service_km).publish_state(raw * ${did_service_km_scale} + ${did_service_km_offset});
+            else if (did == ((${did_service_days_h} << 8) | ${did_service_days_l}))
+              id(service_days).publish_state(raw);
+            else if (did == ((${did_oil_level_h} << 8) | ${did_oil_level_l}))
+              id(oil_level).publish_state(raw * ${did_oil_level_scale} + ${did_oil_level_offset});
+            else if (did == ((${did_fuel_temp_h} << 8) | ${did_fuel_temp_l}))
+              id(fuel_temp).publish_state(raw * ${did_fuel_temp_scale} + ${did_fuel_temp_offset});
+            else if (did == ((${did_engine_starts_h} << 8) | ${did_engine_starts_l}))
+              id(engine_starts).publish_state(raw);
+            else if (did == ((${did_glow_time_h} << 8) | ${did_glow_time_l}))
+              id(glow_time).publish_state(raw * ${did_glow_scale} + ${did_glow_offset});
+            else if (did == ((${did_alt_load_h} << 8) | ${did_alt_load_l}))
+              id(alt_load).publish_state(raw * ${did_alt_load_scale} + ${did_alt_load_offset});
+            else {
+              // Ответ на сканирование диапазона: пишем в лог в готовом виде
+              char buf[80];
+              size_t k = 0;
+              for (size_t i = 0; i < n && i < 16 && k < sizeof(buf) - 4; i++)
+                k += snprintf(buf + k, sizeof(buf) - k, "%02X ", d[i]);
+              ESP_LOGI("scan", "DID 0x%04X -> %s", did, buf);
+            }
+            return;
+          }
+
+          // =====================================================
+          //  Mode 03 — коды неисправностей
+          // =====================================================
+          if (svc == 0x43) {
+            // Для CAN за 0x43 следует счётчик DTC, далее пары байт
+            size_t start = 2;
+            int count = (p.size() >= 2) ? p[1] : 0;
+            if (p.size() < start) return;
+            std::string out;
+            const char cls[] = {'P', 'C', 'B', 'U'};
+            for (size_t i = start; i + 1 < p.size(); i += 2) {
+              uint8_t a = p[i], b = p[i + 1];
+              if (a == 0 && b == 0) continue;             // пустой слот
+              char code[8];
+              snprintf(code, sizeof(code), "%c%d%X%02X",
+                       cls[a >> 6], (a >> 4) & 0x03, a & 0x0F, b);
+              if (!out.empty()) out += ", ";
+              out += code;
+            }
+            if (out.empty()) out = "Нет ошибок";
+            id(dtc_buf) = out;
+            id(dtc_text).publish_state(out);
+            ESP_LOGI("dtc", "Ошибки (%d): %s", count, out.c_str());
+            return;
+          }
+
+          // =====================================================
+          //  Mode 04 — подтверждение сброса
+          // =====================================================
+          if (svc == 0x44) {
+            ESP_LOGW("dtc", "ЭБУ подтвердил сброс кодов неисправностей");
+            id(dtc_text).publish_state("Сброшено");
+            return;
+          }
+
+          // =====================================================
+          //  Mode 09 — VIN и идентификаторы прошивки
+          // =====================================================
+          if (svc == 0x49 && p.size() >= 3) {
+            uint8_t infotype = p[1];
+            if (infotype == 0x02) {
+              // 49 02 01 <17 символов ASCII>
+              std::string vin;
+              for (size_t i = 3; i < p.size(); i++)
+                if (p[i] >= 0x20 && p[i] < 0x7F) vin += (char) p[i];
+              if (vin.size() >= 17) {
+                vin = vin.substr(vin.size() - 17);
+                id(vin_buf) = vin;
+                id(vin_text).publish_state(vin);
+                if (vin != "${expected_vin}") {
+                  ESP_LOGW("id", "VIN не совпадает с эталонным: %s", vin.c_str());
+                }
+              }
+            } else if (infotype == 0x04) {
+              std::string cal;
+              for (size_t i = 3; i < p.size(); i++)
+                if (p[i] >= 0x20 && p[i] < 0x7F) cal += (char) p[i];
+              id(calid_text).publish_state(cal);
+            }
+            return;
+          }
+
+          // =====================================================
+          //  Mode 02 — freeze frame (сырой дамп)
+          // =====================================================
+          if (svc == 0x42) {
+            char buf[128];
+            size_t k = 0;
+            for (size_t i = 1; i < p.size() && k < sizeof(buf) - 4; i++)
+              k += snprintf(buf + k, sizeof(buf) - k, "%02X ", p[i]);
+            id(freeze_text).publish_state(std::string(buf));
+            return;
+          }
+
+          // Ответ на StartDiagnosticSession
+          if (svc == 0x50) {
+            id(session_opened) = true;
+            ESP_LOGI("uds", "Расширенная сессия открыта");
+            return;
+          }
+
+  # ===========================================================================
+  #  Принудительный внеочередной опрос (кнопка в HA / короткое нажатие)
+  # ===========================================================================
+  - id: force_refresh
+    mode: restart
+    then:
+      - lambda: |-
+          id(parked_seq_active) = true;
+          id(idx_parked) = 0;
+          id(last_parked_poll) = millis();
+          ESP_LOGI("poll", "Запрошено внеочередное обновление данных");
+
+  # ===========================================================================
+  #  Чтение кодов неисправностей (Mode 03)
+  # ===========================================================================
+  - id: read_dtc
+    mode: single
+    then:
+      - lambda: |-
+          if (id(op_mode) == 3 || id(op_mode) == 4) {
+            ESP_LOGW("dtc", "Чтение DTC запрещено в текущем режиме");
+            return;
+          }
+          std::vector<uint8_t> f = {0x01, 0x03, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
+          id(pcan).send_data(0x7DF, false, f);
+          id(req_key) = 0x030000; id(req_inflight) = true;
+          id(req_ts) = millis(); id(cnt_tx)++;
+
+  # ===========================================================================
+  #  Сканер заводских DID — единственный честный способ их найти
+  # ===========================================================================
+  - id: scan_dids
+    mode: single
+    then:
+      - lambda: |-
+          id(scan_active) = true;
+          id(scan_did) = 0x1000;
+          ESP_LOGW("scan", "Старт перебора DID 0x1000..0x2FFF. "
+                           "Смотрите строки вида 'DID 0x.... -> ..' в логе.");
+      - repeat:
+          count: 8192
+          then:
+            # Не быстрее 10 запросов в секунду, чтобы не топить шину
+            - delay: 100ms
+            - lambda: |-
+                if (!id(scan_active)) return;
+                if (id(op_mode) != 1 && id(op_mode) != 2) { id(scan_active) = false; return; }
+                uint16_t did = (uint16_t) id(scan_did);
+                std::vector<uint8_t> f = {0x03, 0x22, (uint8_t)(did >> 8),
+                                          (uint8_t)(did & 0xFF), 0x55, 0x55, 0x55, 0x55};
+                id(pcan).send_data(0x7E0, false, f);
+                id(cnt_tx)++;
+                id(scan_did)++;
+                if (id(scan_did) > 0x2FFF) id(scan_active) = false;
+      - lambda: 'id(scan_active) = false; ESP_LOGW("scan", "Перебор DID завершён");'
+
+interval:
+  # ===========================================================================
+  #  Планировщик опроса
+  # ===========================================================================
+  - interval: ${can_poll_period}
+    id: poll_scheduler
+    then:
+      - lambda: |-
+          uint32_t now = millis();
+
+          // --- Таймаут ответа на текущий запрос ---
+          if (id(req_inflight) && (now - id(req_ts)) > ${can_timeout_ms}) {
+            id(req_inflight) = false;
+            id(cnt_timeout)++;
+          }
+          // --- Таймаут сборки ISO-TP ---
+          if (id(isotp_len) > 0 && (now - id(isotp_ts)) > ${can_cf_timeout_ms}) {
+            id(isotp_len) = 0;
+            id(isotp_buf).clear();
+            id(cnt_err)++;
+          }
+
+          int m = id(op_mode);
+          // В аварийном режиме и в режиме сниффера НИЧЕГО не передаём
+          if (m == 3 || m == 4) return;
+          if (id(scan_active)) return;                 // идёт перебор DID
+          if (id(req_inflight) || id(isotp_len) > 0) return;  // один запрос в полёте
+
+          // --- Вспомогательные отправители ---
+          auto supported = [](uint32_t key) {
+            for (auto k : id(unsupported)) if (k == key) return false;
+            return true;
+          };
+          auto send_m1 = [&supported](uint8_t pid) {
+            uint32_t key = (0x01u << 16) | pid;
+            if (!supported(key)) return false;
+            std::vector<uint8_t> f = {0x02, 0x01, pid, 0x55, 0x55, 0x55, 0x55, 0x55};
+            id(pcan).send_data(0x7DF, false, f);
+            id(req_key) = key; id(req_inflight) = true;
+            id(req_ts) = millis(); id(cnt_tx)++;
+            return true;
+          };
+          auto send_m22 = [&supported](uint16_t did) {
+            uint32_t key = (0x22u << 16) | did;
+            if (!supported(key)) return false;
+            std::vector<uint8_t> f = {0x03, 0x22, (uint8_t)(did >> 8),
+                                      (uint8_t)(did & 0xFF), 0x55, 0x55, 0x55, 0x55};
+            id(pcan).send_data(0x7E0, false, f);
+            id(req_key) = key; id(req_inflight) = true;
+            id(req_ts) = millis(); id(cnt_tx)++;
+            return true;
+          };
+
+          // =================== РЕЖИМ СТОЯНКИ ===================
+          if (m == 0) {
+            // До восстановления числа из flash значение может быть NaN —
+            // приведение NaN к uint32_t не определено, поэтому проверяем явно.
+            float iv_min = id(parked_poll_interval).state;
+            if (std::isnan(iv_min) || iv_min < 5.0f) iv_min = 15.0f;
+            uint32_t iv = (uint32_t)(iv_min * 60000.0f);
+            if (iv < 300000UL) iv = 300000UL;          // жёсткий минимум 5 минут
+            if (!id(parked_seq_active)) {
+              if (id(last_parked_poll) != 0 && (now - id(last_parked_poll)) < iv) return;
+              id(parked_seq_active) = true;
+              id(idx_parked) = 0;
+            }
+            // Компактный набор энергонезависимых величин
+            static const uint8_t PARKED_M1[] = {0x42, 0x05, 0x46, 0x2F, 0xA6, 0x31};
+            static const uint16_t PARKED_DID[] = {
+              (uint16_t)((${did_soot_calc_h} << 8) | ${did_soot_calc_l}),
+              (uint16_t)((${did_regen_dist_h} << 8) | ${did_regen_dist_l}),
+              (uint16_t)((${did_service_km_h} << 8) | ${did_service_km_l}),
+              (uint16_t)((${did_oil_level_h} << 8) | ${did_oil_level_l}),
+            };
+            const int N1 = sizeof(PARKED_M1);
+            const int ND = sizeof(PARKED_DID) / sizeof(PARKED_DID[0]);
+            int i = id(idx_parked);
+            id(idx_parked)++;
+            if (i < N1) { send_m1(PARKED_M1[i]); return; }
+            if (i == N1) { id(read_dtc).execute(); return; }
+            int j = i - N1 - 1;
+            if (j < ND) { send_m22(PARKED_DID[j]); return; }
+            // Серия закончена — до следующего интервала шину не трогаем
+            id(parked_seq_active) = false;
+            id(last_parked_poll) = now;
+            return;
+          }
+
+          // =================== ДВИЖЕНИЕ / ЗАЖИГАНИЕ ===================
+          uint32_t t = id(poll_tick)++;
+          // Обороты и скорость: 1 Гц в движении, 0.5 Гц при зажигании
+          uint32_t div = (m == 2) ? 4 : 8;
+          if (t % div == 0) { if (send_m1(0x0C)) return; }
+          if (t % div == (div / 2)) { if (send_m1(0x0D)) return; }
+
+          // Список обычной частоты
+          static const uint8_t NORMAL[] = {
+            0x05, 0x0B, 0x33, 0x0F, 0x46, 0x42, 0x2F, 0x49, 0x5C,
+            0x5E, 0x04, 0x10, 0x43, 0x62, 0x78, 0x11, 0x45, 0x4A, 0x5A
+          };
+          static const uint16_t UDS[] = {
+            (uint16_t)((${did_boost_target_h} << 8) | ${did_boost_target_l}),
+            (uint16_t)((${did_soot_calc_h} << 8) | ${did_soot_calc_l}),
+            (uint16_t)((${did_soot_meas_h} << 8) | ${did_soot_meas_l}),
+            (uint16_t)((${did_dpf_dp_h} << 8) | ${did_dpf_dp_l}),
+            (uint16_t)((${did_regen_status_h} << 8) | ${did_regen_status_l}),
+            (uint16_t)((${did_regen_dist_h} << 8) | ${did_regen_dist_l}),
+            (uint16_t)((${did_egt3_h} << 8) | ${did_egt3_l}),
+            (uint16_t)((${did_rail_actual_h} << 8) | ${did_rail_actual_l}),
+            (uint16_t)((${did_rail_target_h} << 8) | ${did_rail_target_l}),
+            (uint16_t)((${did_vnt_pos_h} << 8) | ${did_vnt_pos_l}),
+            (uint16_t)((${did_egr_pos_h} << 8) | ${did_egr_pos_l}),
+            (uint16_t)((${did_maf_target_h} << 8) | ${did_maf_target_l}),
+            (uint16_t)((${did_iq_cyl1_h} << 8) | ${did_iq_cyl1_l}),
+            (uint16_t)((${did_oil_dilution_h} << 8) | ${did_oil_dilution_l}),
+            (uint16_t)((${did_dpf_ash_h} << 8) | ${did_dpf_ash_l}),
+            (uint16_t)((${did_fuel_temp_h} << 8) | ${did_fuel_temp_l}),
+            (uint16_t)((${did_alt_load_h} << 8) | ${did_alt_load_l}),
+            (uint16_t)((${did_glow_time_h} << 8) | ${did_glow_time_l}),
+          };
+          static const uint8_t SLOW[] = {0xA6, 0x21, 0x31, 0x1F, 0x63, 0x01};
+
+          // Медленный список — раз в 5 минут
+          if ((now - id(last_slow_poll)) > 300000UL) {
+            int i = id(idx_slow) % (int) sizeof(SLOW);
+            id(idx_slow)++;
+            if (id(idx_slow) % (int) sizeof(SLOW) == 0) id(last_slow_poll) = now;
+            if (send_m1(SLOW[i])) return;
+          }
+
+          // Чередуем стандартные PID и заводские DID 2:1
+          uint32_t s = id(sub_tick)++;
+          if (s % 3 != 2) {
+            int i = id(idx_normal) % (int) sizeof(NORMAL);
+            id(idx_normal)++;
+            if (send_m1(NORMAL[i])) return;
+          } else {
+            const int NU = sizeof(UDS) / sizeof(UDS[0]);
+            int i = id(idx_uds) % NU;
+            id(idx_uds)++;
+            if (send_m22(UDS[i])) return;
+          }
+
+  # ===========================================================================
+  #  Поддержание расширенной диагностической сессии
+  # ===========================================================================
+  #  Открывается только при работающем двигателе или включённом зажигании.
+  #  На стоянке используется сессия по умолчанию, чтобы не держать шину
+  #  разбуженной дольше необходимого.
+  - interval: 2s
+    then:
+      - lambda: |-
+          int m = id(op_mode);
+          if (m != 1 && m != 2) { id(session_opened) = false; return; }
+          if (id(req_inflight) || id(isotp_len) > 0) return;
+          if (!id(session_opened)) {
+            std::vector<uint8_t> f = {0x02, 0x10, 0x03, 0x55, 0x55, 0x55, 0x55, 0x55};
+            id(pcan).send_data(0x7E0, false, f);
+            id(cnt_tx)++;
+          } else {
+            // TesterPresent с подавлением положительного ответа (0x80)
+            std::vector<uint8_t> f = {0x02, 0x3E, 0x80, 0x55, 0x55, 0x55, 0x55, 0x55};
+            id(pcan).send_data(0x7E0, false, f);
+            id(cnt_tx)++;
+          }
+
+  # ===========================================================================
+  #  Разовое чтение VIN и Calibration ID после пробуждения шины
+  # ===========================================================================
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (id(op_mode) != 1 && id(op_mode) != 2) return;
+          if (!id(vin_buf).empty()) return;                 // уже прочитан
+          if (id(req_inflight) || id(isotp_len) > 0) return;
+          std::vector<uint8_t> f = {0x02, 0x09, 0x02, 0x55, 0x55, 0x55, 0x55, 0x55};
+          id(pcan).send_data(0x7DF, false, f);
+          id(req_key) = 0x090002; id(req_inflight) = true;
+          id(req_ts) = millis(); id(cnt_tx)++;

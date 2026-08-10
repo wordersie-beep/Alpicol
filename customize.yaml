@@ -1,0 +1,272 @@
+# =============================================================================
+#  customize.yaml — русские отображаемые имена для сущностей телеметрии
+# =============================================================================
+#  Зачем отдельный файл: в ESPHome поле name: обязано быть латиницей, иначе
+#  Home Assistant транслитерирует кириллицу и entity_id станут нечитаемыми
+#  (sensor.crafter_temperatura_ozh_2 и подобное), а автоматизации разъедутся
+#  с сенсорами при любом переименовании.
+#
+#  Здесь entity_id остаются стабильными, а в интерфейсе видны русские имена.
+#
+#  Подключение в configuration.yaml:
+#    homeassistant:
+#      customize: !include customize.yaml
+# =============================================================================
+
+# ---- Двигатель --------------------------------------------------------------
+sensor.crafter_engine_rpm:
+  friendly_name: "Обороты двигателя"
+sensor.crafter_vehicle_speed:
+  friendly_name: "Скорость (ЭБУ)"
+sensor.crafter_coolant_temperature:
+  friendly_name: "Температура ОЖ"
+sensor.crafter_oil_temperature:
+  friendly_name: "Температура масла"
+sensor.crafter_calculated_load:
+  friendly_name: "Расчётная нагрузка"
+sensor.crafter_absolute_load:
+  friendly_name: "Абсолютная нагрузка"
+sensor.crafter_engine_run_time:
+  friendly_name: "Время работы с пуска"
+sensor.crafter_power_estimate:
+  friendly_name: "Мощность (оценка)"
+sensor.crafter_torque_actual:
+  friendly_name: "Крутящий момент, %"
+sensor.crafter_torque_reference:
+  friendly_name: "Опорный крутящий момент"
+binary_sensor.crafter_engine_running:
+  friendly_name: "Двигатель работает"
+binary_sensor.crafter_ignition_on:
+  friendly_name: "Зажигание включено"
+
+# ---- Воздух и наддув --------------------------------------------------------
+sensor.crafter_map_pressure:
+  friendly_name: "Давление во впуске"
+sensor.crafter_barometric_pressure:
+  friendly_name: "Атмосферное давление"
+sensor.crafter_maf_rate:
+  friendly_name: "Массовый расход воздуха"
+sensor.crafter_maf_target:
+  friendly_name: "Заданный расход воздуха"
+sensor.crafter_intake_air_temperature:
+  friendly_name: "Температура впуска"
+sensor.crafter_ambient_air_temperature:
+  friendly_name: "Забортная температура"
+sensor.crafter_boost_actual:
+  friendly_name: "Наддув фактический"
+sensor.crafter_boost_target:
+  friendly_name: "Наддув заданный"
+sensor.crafter_boost_deviation:
+  friendly_name: "Отклонение наддува"
+sensor.crafter_vnt_position:
+  friendly_name: "Положение геометрии турбины"
+sensor.crafter_egr_position:
+  friendly_name: "Положение клапана EGR"
+
+# ---- Педаль и дроссель ------------------------------------------------------
+sensor.crafter_pedal_position:
+  friendly_name: "Положение педали газа"
+sensor.crafter_pedal_position_e:
+  friendly_name: "Положение педали, датчик E"
+sensor.crafter_relative_pedal_position:
+  friendly_name: "Относительное положение педали"
+sensor.crafter_throttle_position:
+  friendly_name: "Положение дросселя"
+sensor.crafter_relative_throttle_position:
+  friendly_name: "Относительное положение дросселя"
+
+# ---- Топливо ----------------------------------------------------------------
+sensor.crafter_fuel_level:
+  friendly_name: "Уровень топлива"
+sensor.crafter_fuel_rate:
+  friendly_name: "Расход топлива, л/ч"
+sensor.crafter_fuel_consumption_l100:
+  friendly_name: "Расход, л/100км"
+sensor.crafter_fuel_temperature:
+  friendly_name: "Температура топлива"
+sensor.crafter_rail_pressure_actual:
+  friendly_name: "Давление в рампе"
+sensor.crafter_rail_pressure_target:
+  friendly_name: "Заданное давление в рампе"
+sensor.crafter_iq_correction_cyl_1:
+  friendly_name: "Коррекция подачи, цилиндр 1"
+sensor.crafter_iq_correction_cyl_2:
+  friendly_name: "Коррекция подачи, цилиндр 2"
+sensor.crafter_iq_correction_cyl_3:
+  friendly_name: "Коррекция подачи, цилиндр 3"
+sensor.crafter_iq_correction_cyl_4:
+  friendly_name: "Коррекция подачи, цилиндр 4"
+
+# ---- Сажевый фильтр ---------------------------------------------------------
+sensor.crafter_dpf_soot_calculated:
+  friendly_name: "Сажа расчётная"
+sensor.crafter_dpf_soot_measured:
+  friendly_name: "Сажа измеренная"
+sensor.crafter_dpf_soot_load_percent:
+  friendly_name: "Загрузка DPF"
+sensor.crafter_dpf_soot_rate:
+  friendly_name: "Скорость накопления сажи"
+sensor.crafter_dpf_differential_pressure:
+  friendly_name: "Перепад давления на DPF"
+sensor.crafter_dpf_ash_load:
+  friendly_name: "Зольность DPF"
+sensor.crafter_dpf_distance_since_regen:
+  friendly_name: "Пробег с последнего прожига"
+sensor.crafter_dpf_regen_forecast:
+  friendly_name: "Прогноз прожига"
+sensor.crafter_dpf_regen_completed:
+  friendly_name: "Прожигов завершено"
+sensor.crafter_dpf_regen_aborted:
+  friendly_name: "Прожигов прервано"
+sensor.crafter_dpf_regen_total:
+  friendly_name: "Прожигов по данным ЭБУ"
+sensor.crafter_dpf_last_regen_duration:
+  friendly_name: "Длительность последнего прожига"
+sensor.crafter_oil_dilution:
+  friendly_name: "Разбавление масла топливом"
+binary_sensor.crafter_dpf_regen_active:
+  friendly_name: "Идёт прожиг DPF"
+
+# ---- Выхлоп -----------------------------------------------------------------
+sensor.crafter_egt_1_before_turbo:
+  friendly_name: "Температура выхлопа до турбины"
+sensor.crafter_egt_2_before_dpf:
+  friendly_name: "Температура выхлопа до DPF"
+sensor.crafter_egt_3_after_dpf:
+  friendly_name: "Температура выхлопа после DPF"
+
+# ---- Электрика и пуск -------------------------------------------------------
+sensor.crafter_starter_battery_voltage:
+  friendly_name: "Напряжение стартерного АКБ"
+sensor.crafter_starter_battery_soc:
+  friendly_name: "Заряд стартерного АКБ"
+sensor.crafter_control_module_voltage:
+  friendly_name: "Напряжение бортсети (ЭБУ)"
+sensor.crafter_battery_drain_rate:
+  friendly_name: "Скорость саморазряда"
+sensor.crafter_crank_voltage_drop:
+  friendly_name: "Просадка при пуске"
+sensor.crafter_crank_duration:
+  friendly_name: "Длительность прокрутки"
+sensor.crafter_alternator_load:
+  friendly_name: "Нагрузка генератора"
+sensor.crafter_glow_plug_time:
+  friendly_name: "Время накала свечей"
+sensor.crafter_engine_starts:
+  friendly_name: "Количество пусков"
+
+# ---- Пробеги, поездка, обслуживание -----------------------------------------
+sensor.crafter_odometer:
+  friendly_name: "Одометр"
+sensor.crafter_trip_distance:
+  friendly_name: "Пробег за поездку"
+sensor.crafter_trip_fuel_used:
+  friendly_name: "Топлива за поездку"
+sensor.crafter_trip_average_consumption:
+  friendly_name: "Средний расход за поездку"
+sensor.crafter_engine_hours_total:
+  friendly_name: "Моточасы всего"
+sensor.crafter_engine_hours_idle:
+  friendly_name: "Моточасы на холостых"
+sensor.crafter_service_distance_remaining:
+  friendly_name: "До ТО, км"
+sensor.crafter_service_days_remaining:
+  friendly_name: "До ТО, дней"
+sensor.crafter_oil_level:
+  friendly_name: "Уровень масла"
+
+# ---- GPS и охрана -----------------------------------------------------------
+sensor.crafter_latitude:
+  friendly_name: "Широта"
+sensor.crafter_longitude:
+  friendly_name: "Долгота"
+sensor.crafter_gps_speed:
+  friendly_name: "Скорость по GPS"
+sensor.crafter_gps_course:
+  friendly_name: "Курс"
+sensor.crafter_altitude:
+  friendly_name: "Высота"
+sensor.crafter_gps_satellites:
+  friendly_name: "Спутников GPS"
+sensor.crafter_gps_hdop:
+  friendly_name: "Точность GPS (HDOP)"
+sensor.crafter_distance_from_park:
+  friendly_name: "Удаление от места стоянки"
+binary_sensor.crafter_gps_valid:
+  friendly_name: "GPS достоверен"
+binary_sensor.crafter_unauthorized_movement:
+  friendly_name: "Несанкционированное перемещение"
+
+# ---- Диагностика ------------------------------------------------------------
+sensor.crafter_dtc_codes:
+  friendly_name: "Коды неисправностей"
+sensor.crafter_dtc_count:
+  friendly_name: "Количество ошибок"
+sensor.crafter_distance_since_dtc_clear:
+  friendly_name: "Пробег с момента сброса ошибок"
+sensor.crafter_distance_with_mil_on:
+  friendly_name: "Пробег с горящим Check Engine"
+sensor.crafter_freeze_frame:
+  friendly_name: "Стоп-кадр ошибки"
+sensor.crafter_vin:
+  friendly_name: "VIN"
+sensor.crafter_calibration_id:
+  friendly_name: "Идентификатор прошивки"
+sensor.crafter_operating_mode:
+  friendly_name: "Режим работы телеметрии"
+sensor.crafter_dpf_raw_standard_pids:
+  friendly_name: "Сырые байты DPF-PID"
+binary_sensor.crafter_mil_on:
+  friendly_name: "Check Engine горит"
+binary_sensor.crafter_vin_mismatch:
+  friendly_name: "VIN не совпадает"
+binary_sensor.crafter_can_bus_online:
+  friendly_name: "CAN-шина отвечает"
+sensor.crafter_can_frames_sent:
+  friendly_name: "Кадров отправлено"
+sensor.crafter_can_frames_received:
+  friendly_name: "Кадров принято"
+sensor.crafter_can_timeouts:
+  friendly_name: "Таймаутов CAN"
+sensor.crafter_isotp_errors:
+  friendly_name: "Ошибок ISO-TP"
+sensor.crafter_unsupported_pids:
+  friendly_name: "Неподдерживаемых PID"
+sensor.crafter_can_unique_ids_seen:
+  friendly_name: "Уникальных CAN-ID замечено"
+
+# ---- Управление -------------------------------------------------------------
+button.crafter_restart:
+  friendly_name: "Перезагрузка модуля"
+button.crafter_reset_dtc:
+  friendly_name: "Сбросить ошибки ЭБУ"
+button.crafter_read_dtc:
+  friendly_name: "Прочитать ошибки"
+button.crafter_read_freeze_frame:
+  friendly_name: "Прочитать стоп-кадр"
+button.crafter_refresh_now:
+  friendly_name: "Обновить данные сейчас"
+button.crafter_dump_can_ids:
+  friendly_name: "Выгрузить таблицу CAN-ID"
+button.crafter_clear_can_id_table:
+  friendly_name: "Очистить таблицу CAN-ID"
+button.crafter_scan_did:
+  friendly_name: "Сканировать заводские DID"
+button.crafter_reset_trip:
+  friendly_name: "Сбросить счётчики поездки"
+switch.crafter_allow_dtc_reset:
+  friendly_name: "Разрешить сброс ошибок"
+switch.crafter_sniffer_mode:
+  friendly_name: "Режим прослушивания шины"
+switch.crafter_maintenance_mode:
+  friendly_name: "Режим обслуживания"
+switch.crafter_verbose_logging:
+  friendly_name: "Подробное логирование"
+number.crafter_parked_poll_interval:
+  friendly_name: "Интервал опроса на стоянке"
+number.crafter_adc_offset:
+  friendly_name: "Поправка измерения напряжения"
+number.crafter_emergency_voltage:
+  friendly_name: "Порог аварийного режима"
+number.crafter_dpf_soot_threshold:
+  friendly_name: "Порог прожига DPF"

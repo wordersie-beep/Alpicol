@@ -1,0 +1,249 @@
+# =============================================================================
+#  50_dpf — сажевый фильтр: загрузка, регенерации, прогноз, прерывания
+# =============================================================================
+#  Счётчик ПРЕРВАННЫХ регенераций — главная ценность этого пакета.
+#  Заглушенный во время прожига двигатель оставляет несгоревшее топливо
+#  в масле; серия таких событий убивает и DPF, и мотор.
+# =============================================================================
+
+number:
+  # Порог, при котором ЭБУ инициирует прожиг. Для EDC17 обычно около 24 г,
+  # но зависит от прошивки — уточняется по факту наблюдения за регенерациями.
+  - platform: template
+    name: "DPF Soot Threshold"
+    id: soot_threshold
+    entity_category: config
+    unit_of_measurement: "g"
+    min_value: 10
+    max_value: 50
+    step: 0.5
+    initial_value: 24
+    optimistic: true
+    restore_value: true
+    mode: box
+
+sensor:
+  - platform: template
+    name: "DPF Soot Calculated"              # U-008
+    id: soot_calc
+    unit_of_measurement: "g"
+    icon: mdi:smoke
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.05
+
+  - platform: template
+    name: "DPF Soot Measured"                # U-009
+    id: soot_meas
+    unit_of_measurement: "g"
+    icon: mdi:smoke
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - delta: 0.05
+
+  - platform: template
+    name: "DPF Differential Pressure"        # U-010
+    id: dpf_dp
+    unit_of_measurement: "mbar"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    filters:
+      - delta: 2
+
+  - platform: template
+    name: "DPF Ash Load"                     # U-011
+    id: dpf_ash
+    unit_of_measurement: "%"
+    icon: mdi:filter
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: template
+    name: "DPF Distance Since Regen"         # U-012
+    id: regen_distance
+    unit_of_measurement: "km"
+    device_class: distance
+    icon: mdi:map-marker-distance
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+
+  - platform: template
+    name: "DPF Regen Total"
+    id: regen_total
+    icon: mdi:counter
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: never
+    entity_category: diagnostic
+
+  - platform: template
+    name: "Oil Dilution"                     # U-017
+    id: oil_dilution
+    unit_of_measurement: "%"
+    icon: mdi:oil
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+
+  # ---- Производные показатели ---------------------------------------------
+
+  # Загрузка фильтра в процентах от порога прожига — читается легче, чем граммы.
+  - platform: template
+    name: "DPF Soot Load Percent"
+    id: soot_percent
+    unit_of_measurement: "%"
+    icon: mdi:gauge
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      if (!id(soot_calc).has_state()) return NAN;
+      float thr = id(soot_threshold).state;
+      if (std::isnan(thr) || thr <= 0) return NAN;
+      float pct = id(soot_calc).state / thr * 100.0f;
+      return pct > 150.0f ? 150.0f : pct;
+    filters:
+      - delta: 1
+
+  # Счётчики регенераций ведём сами: заводской счётчик не различает
+  # успешные и прерванные прожиги, а разница как раз и важна.
+  - platform: template
+    name: "DPF Regen Completed"
+    id: regen_ok_sensor
+    icon: mdi:check-circle
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return id(regen_ok_cnt);'
+
+  - platform: template
+    name: "DPF Regen Aborted"
+    id: regen_abort_sensor
+    icon: mdi:alert-circle
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return id(regen_abort_cnt);'
+
+  - platform: template
+    name: "DPF Last Regen Duration"
+    id: regen_duration
+    unit_of_measurement: "min"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  # Прогноз: через сколько километров ожидать прожиг.
+  # Скорость накопления сажи считается по фактическим замерам за поездку.
+  - platform: template
+    name: "DPF Regen Forecast"
+    id: regen_forecast
+    unit_of_measurement: "km"
+    device_class: distance
+    icon: mdi:crystal-ball
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 5min
+    lambda: |-
+      static float soot_ref = NAN;
+      static float km_ref = NAN;
+      static float rate = NAN;        // г на 100 км
+
+      if (!id(soot_calc).has_state() || !id(odometer).has_state()) return NAN;
+      float s = id(soot_calc).state;
+      float km = id(odometer).state;
+
+      if (std::isnan(soot_ref)) { soot_ref = s; km_ref = km; return NAN; }
+
+      // Прожиг обнулил массу сажи — начинаем измерение заново
+      if (s < soot_ref - 1.0f) { soot_ref = s; km_ref = km; return NAN; }
+
+      float dkm = km - km_ref;
+      if (dkm >= 30.0f) {
+        float r = (s - soot_ref) / dkm * 100.0f;
+        if (r > 0.01f) rate = std::isnan(rate) ? r : (rate * 0.7f + r * 0.3f);
+        soot_ref = s; km_ref = km;
+      }
+      if (std::isnan(rate) || rate <= 0.0f) return NAN;
+
+      float thr = id(soot_threshold).state;
+      if (std::isnan(thr)) return NAN;
+      float left = (thr - s) / rate * 100.0f;
+      return left < 0 ? 0.0f : left;
+
+  # Скорость накопления сажи. Рост от поездки к поездке — признак
+  # проблем с EGR, форсунками или преобладания коротких поездок.
+  - platform: template
+    name: "DPF Soot Rate"
+    id: soot_rate
+    unit_of_measurement: "g/100km"
+    icon: mdi:trending-up
+    state_class: measurement
+    accuracy_decimals: 3
+    update_interval: 10min
+    lambda: |-
+      static float s0 = NAN, k0 = NAN;
+      if (!id(soot_calc).has_state() || !id(odometer).has_state()) return NAN;
+      float s = id(soot_calc).state, k = id(odometer).state;
+      if (std::isnan(s0)) { s0 = s; k0 = k; return NAN; }
+      if (s < s0 - 1.0f) { s0 = s; k0 = k; return NAN; }   // была регенерация
+      float dk = k - k0;
+      if (dk < 50.0f) return NAN;
+      float r = (s - s0) / dk * 100.0f;
+      s0 = s; k0 = k;
+      return r < 0 ? 0.0f : r;
+
+binary_sensor:
+  # Публикуется из диспетчера Mode 22. Пока DID не верифицирован,
+  # сущность останется недоступной — это ожидаемо и честно.
+  - platform: template
+    name: "DPF Regen Active"
+    id: dpf_regen_active
+    icon: mdi:fire
+    device_class: heat
+
+interval:
+  # ===========================================================================
+  #  Отслеживание регенераций: начало, завершение, прерывание
+  # ===========================================================================
+  - interval: 10s
+    then:
+      - lambda: |-
+          bool now_active = id(dpf_regen_active).state;
+          bool was = id(regen_was_active);
+          bool engine = id(engine_running).state;
+
+          // --- Начало прожига ---
+          if (now_active && !was) {
+            id(regen_was_active) = true;
+            id(regen_start_ms) = millis();
+            ESP_LOGW("dpf", "Начата активная регенерация DPF");
+          }
+
+          // --- Прожиг завершился штатно ---
+          if (!now_active && was && engine) {
+            id(regen_was_active) = false;
+            id(regen_ok_cnt)++;
+            float mins = (millis() - id(regen_start_ms)) / 60000.0f;
+            id(regen_duration).publish_state(mins);
+            ESP_LOGW("dpf", "Регенерация завершена, длительность %.1f мин", mins);
+          }
+
+          // --- Прожиг прерван: двигатель заглушен во время регенерации ---
+          if (was && !engine) {
+            id(regen_was_active) = false;
+            id(regen_abort_cnt)++;
+            float mins = (millis() - id(regen_start_ms)) / 60000.0f;
+            id(regen_duration).publish_state(mins);
+            ESP_LOGE("dpf", "РЕГЕНЕРАЦИЯ ПРЕРВАНА на %.1f мин — риск разбавления масла",
+                     mins);
+          }
