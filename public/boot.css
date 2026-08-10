@@ -1,0 +1,10 @@
+/**
+ * Covers the gap between first paint and the bundled stylesheet arriving.
+ * The real canvas colour is owned by the token layer (src/design/tokens.css).
+ */
+html {
+  background: #f4f6fa;
+}
+html[data-theme='dark'] {
+  background: #0a0f16;
+}

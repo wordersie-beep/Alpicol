@@ -1,0 +1,5 @@
+/* Permission prompts. Keep these specific: App Review rejects vague purposes,
+   and a person deciding whether to grant Bluetooth deserves to know why. */
+"NSBluetoothAlwaysUsageDescription" = "VoltHelm uses Bluetooth to read your battery, shunt and charge controllers, and to change their settings when you ask it to.";
+"NSBluetoothPeripheralUsageDescription" = "VoltHelm uses Bluetooth to read your battery, shunt and charge controllers, and to change their settings when you ask it to.";
+"CFBundleDisplayName" = "VoltHelm";

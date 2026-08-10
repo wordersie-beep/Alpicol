@@ -1,0 +1,110 @@
+@import './design/tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    /* keep the canvas colour behind the safe areas on notched devices */
+    background-attachment: fixed;
+    overscroll-behavior-y: none;
+  }
+
+  /* Visible keyboard focus everywhere — never removed, never mouse-only. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--vh-accent));
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Numbers are instrument readouts: monospaced and tabular by default. */
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /** Panel = one engraved plate on the helm. */
+  .panel {
+    @apply rounded-panel bg-panel shadow-panel;
+  }
+
+  /** Recessed well — tracks, diff blocks, code. */
+  .well {
+    @apply rounded-well bg-panel2;
+  }
+
+  /** Silkscreen legend, as printed next to a switch. */
+  .legend {
+    @apply text-legend uppercase text-faint;
+  }
+
+  /**
+   * Extends a control's *tappable* area to Apple's 44 × 44 minimum without
+   * growing the control itself.
+   *
+   * The compact instrument look is deliberate — a 44 px gear icon next to a
+   * screen title would read as a button someone forgot to style. But a 32 px
+   * target is a real miss for a thumb in a moving van, which is the situation
+   * this app is used in. An invisible centred overlay resolves both: the plate
+   * stays small, the finger gets the whole area. Verified by hit-testing the
+   * corners in `tools/a11y.mjs`, not by trusting this class is present.
+   */
+  .tap {
+    position: relative;
+  }
+  .tap::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: 100%;
+    height: 100%;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /**
+   * The one orchestrated moment: a staggered entrance on screen change.
+   * Children set `style={{ '--i': n }}`; nothing else in the app animates on load.
+   */
+  .stagger > * {
+    animation: rise var(--vh-dur-slow) var(--vh-ease) both;
+    animation-delay: calc(var(--i, 0) * var(--vh-stagger));
+  }
+}
+
+@layer utilities {
+  /** Bottom inset for the tab bar + home indicator. */
+  .pb-safe {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 5.5rem);
+  }
+  .pt-safe {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+  }
+  .inset-b-safe {
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.625rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .stagger > * {
+    animation: none;
+    opacity: 1;
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VoltHelm</string>
+    <string name="title_activity_main">VoltHelm</string>
+    <string name="package_name">com.worders.volthelm</string>
+    <string name="custom_url_scheme">com.worders.volthelm</string>
+</resources>

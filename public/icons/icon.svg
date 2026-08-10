@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="VoltHelm">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#153A61" />
+      <stop offset="1" stop-color="#0C223C" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#plate)" />
+
+  <!-- engraved plate lines -->
+  <g stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="10">
+    <path d="M-40 150 L200 -90" />
+    <path d="M-40 250 L300 -90" />
+    <path d="M-40 350 L400 -90" />
+  </g>
+
+  <!-- the bus rail -->
+  <rect x="86" y="246" width="340" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.18" />
+
+  <!-- current flowing in from the sun side -->
+  <path d="M118 256 H236" stroke="#F2A00C" stroke-width="14" stroke-linecap="round"
+        stroke-dasharray="34 26" />
+  <!-- and out to the loads -->
+  <path d="M276 256 H394" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="14"
+        stroke-linecap="round" stroke-dasharray="34 26" />
+
+  <!-- terminal lugs -->
+  <circle cx="118" cy="256" r="34" fill="#0C223C" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="9" />
+  <circle cx="118" cy="256" r="12" fill="#F2A00C" />
+  <circle cx="394" cy="256" r="34" fill="#0C223C" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="9" />
+  <circle cx="394" cy="256" r="12" fill="#FFFFFF" fill-opacity="0.9" />
+
+  <!-- battery terminal at the centre: the bolt -->
+  <circle cx="256" cy="256" r="66" fill="#0E9F6E" />
+  <path d="M268 210 L214 272 H249 L244 302 L298 240 H263 Z" fill="#062B1F" />
+</svg>

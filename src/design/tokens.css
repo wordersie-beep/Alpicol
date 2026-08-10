@@ -1,0 +1,115 @@
+/**
+ * VoltHelm design tokens.
+ *
+ * The visual language is marine/automotive *instrumentation*: an engraved switch
+ * panel at the helm. Labels are silkscreen legends, every measured value is
+ * monospaced, and the one loud element is the energy bus rail in the hero.
+ *
+ * Colours are stored as raw `R G B` channels so Tailwind's `/<alpha-value>`
+ * modifier works (`bg-accent/10`, `text-charge/70`, …).
+ */
+
+:root {
+  /* ---- surfaces ---------------------------------------------------------- */
+  --vh-canvas: 244 246 250; /* #F4F6FA — cold instrument light */
+  --vh-panel: 255 255 255;
+  --vh-panel-2: 237 241 247; /* recessed wells, track backgrounds */
+  --vh-line: 226 232 240;
+  --vh-line-strong: 203 213 225;
+
+  /* ---- ink --------------------------------------------------------------- */
+  /*
+   * Three levels, all of them readable. `muted` clears 7:1 and `faint` clears
+   * 4.6:1 against the worst surface they sit on (the recessed well), which
+   * keeps the hierarchy legible without letting the quietest level slide into
+   * decoration — the old faint grey measured 2.6:1, unreadable in daylight.
+   */
+  --vh-ink: 16 23 31;
+  --vh-ink-muted: 70 81 97;
+  --vh-ink-faint: 90 109 136;
+
+  /* ---- brand + semantics ------------------------------------------------- */
+  /*
+   * Each semantic colour comes in two forms, and the split is the point: the
+   * plain token is a **fill** (bus rail, progress bar, chip tint, icon), the
+   * `-text` token is the same hue taken dark enough to clear 4.5:1 as **text**
+   * — including on its own 10% tint, which is how the pills are built.
+   * Forcing one value to do both jobs meant either unreadable numbers or a
+   * muddy instrument panel; this way the panel stays vivid and the readouts
+   * stay readable.
+   */
+  --vh-accent: 31 111 235; /* helm blue */
+  --vh-accent-ink: 255 255 255; /* text ON accent */
+  --vh-accent-text: 18 92 207; /* accent AS text */
+  --vh-charge: 14 159 110; /* energy in */
+  --vh-charge-text: 10 113 78;
+  --vh-solar: 242 160 12; /* sun */
+  --vh-solar-text: 136 90 7;
+  --vh-warn: 217 119 6;
+  --vh-warn-text: 150 82 4;
+  --vh-alert: 224 65 63; /* trip / danger */
+  --vh-alert-text: 190 33 31;
+
+  /* hero — deep instrument navy, not the generic bright-blue card */
+  --vh-hero-from: 12 34 60;
+  --vh-hero-to: 21 58 97;
+  --vh-hero-ink: 255 255 255;
+
+  /* ---- elevation --------------------------------------------------------- */
+  --vh-shadow-sm: 0 1px 2px rgb(16 23 31 / 0.05);
+  --vh-shadow-panel: 0 1px 2px rgb(16 23 31 / 0.04), 0 6px 20px -12px rgb(16 23 31 / 0.14);
+  --vh-shadow-lift: 0 2px 4px rgb(16 23 31 / 0.05), 0 18px 40px -20px rgb(16 23 31 / 0.28);
+  --vh-shadow-hero: 0 20px 50px -28px rgb(12 34 60 / 0.65);
+
+  /* ---- motion ------------------------------------------------------------ */
+  --vh-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --vh-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --vh-dur-fast: 140ms;
+  --vh-dur: 220ms;
+  --vh-dur-slow: 340ms;
+
+  /* stagger step for the single orchestrated entrance moment */
+  --vh-stagger: 46ms;
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --vh-canvas: 10 15 22; /* #0A0F16 — night helm */
+  --vh-panel: 18 26 36;
+  --vh-panel-2: 27 37 50;
+  --vh-line: 33 45 60;
+  --vh-line-strong: 51 67 87;
+
+  --vh-ink: 232 238 246;
+  --vh-ink-muted: 163 176 194;
+  --vh-ink-faint: 127 142 163;
+
+  /*
+   * Bright-on-dark clears AA almost everywhere already, so only the blue needs
+   * lifting; the rest point at their fill value rather than inventing a second
+   * colour that would read as a different one.
+   */
+  --vh-accent: 75 147 255;
+  --vh-accent-ink: 6 13 22;
+  --vh-accent-text: 83 152 255;
+  --vh-charge: 34 197 138;
+  --vh-charge-text: 34 197 138;
+  --vh-solar: 251 175 40;
+  --vh-solar-text: 251 175 40;
+  --vh-warn: 245 158 11;
+  --vh-warn-text: 245 158 11;
+  --vh-alert: 248 113 111;
+  --vh-alert-text: 248 113 111;
+
+  --vh-hero-from: 9 24 42;
+  --vh-hero-to: 17 44 76;
+  --vh-hero-ink: 255 255 255;
+
+  --vh-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --vh-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.35), 0 6px 20px -12px rgb(0 0 0 / 0.7);
+  --vh-shadow-lift: 0 2px 4px rgb(0 0 0 / 0.4), 0 18px 40px -20px rgb(0 0 0 / 0.85);
+  --vh-shadow-hero: 0 20px 50px -28px rgb(0 0 0 / 0.9);
+
+  color-scheme: dark;
+}
